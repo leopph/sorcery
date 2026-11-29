@@ -45,19 +45,41 @@ auto LoadScene(std::filesystem::path const& src) -> std::unique_ptr<Assimp::Impo
 
   auto importer = std::make_unique<Assimp::Importer>();
 
-  // We don't need these scene objects
+  // Remove these scene components.
   importer->SetPropertyInteger(AI_CONFIG_PP_RVC_FLAGS, aiComponent_CAMERAS | aiComponent_LIGHTS | aiComponent_COLORS);
-  // We don't want to bother with non-triangle primitives
+  // Remove point and line primitives.
   importer->SetPropertyInteger(AI_CONFIG_PP_SBP_REMOVE, aiPrimitiveType_POINT | aiPrimitiveType_LINE);
-  // Smoothing angle for smooth normal generation
+  // Smoothing angle for smooth normal generation.
   importer->SetPropertyFloat(AI_CONFIG_PP_GSN_MAX_SMOOTHING_ANGLE, 80.0f);
   // By default, assimp’s FBX importer keeps pivot transforms as extra nodes named …$AssimpFbx$_Translation, …_Rotation and so on.
   // The hierarchy would show them as clutter. This flag folds them into a single transform per node.
   importer->SetPropertyBool(AI_CONFIG_IMPORT_FBX_PRESERVE_PIVOTS, false);
+  // Limit bone weight count to 4 per vertex.
+  importer->SetPropertyInteger(AI_CONFIG_PP_LBW_MAX_WEIGHTS, 4);
+  // Remove degenerate primitives.
+  importer->SetPropertyBool(AI_CONFIG_PP_FD_REMOVE, true);
 
   auto const scene{
     importer->ReadFile(std::string{ToUntypedSv(src.u8string())},
-      aiProcessPreset_TargetRealtime_MaxQuality | aiProcess_ConvertToLeftHanded | aiProcess_TransformUVCoords |
+      aiProcess_CalcTangentSpace |
+      aiProcess_GenSmoothNormals |
+      aiProcess_JoinIdenticalVertices |
+      aiProcess_ImproveCacheLocality |
+      aiProcess_LimitBoneWeights |
+      aiProcess_RemoveRedundantMaterials |
+      aiProcess_SplitLargeMeshes |
+      aiProcess_Triangulate |
+      aiProcess_GenUVCoords |
+      aiProcess_SortByPType |
+      aiProcess_FindDegenerates |
+      aiProcess_FindInvalidData |
+      aiProcess_FindInstances |
+      aiProcess_ValidateDataStructure |
+      aiProcess_OptimizeMeshes |
+      aiProcess_MakeLeftHanded |
+      aiProcess_FlipUVs |
+      aiProcess_FlipWindingOrder |
+      aiProcess_TransformUVCoords |
       aiProcess_RemoveComponent)
   };
 
