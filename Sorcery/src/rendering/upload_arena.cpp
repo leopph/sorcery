@@ -51,13 +51,13 @@ auto UploadArena::UploadBuffer(
     throw std::runtime_error{"Failed to upload buffer view: view is null."};
   }
 
-  auto const& desc = view->GetDesc();
+  auto const& region = view->GetRegion();
 
-  if (byte_offset > desc.size || data.size() > desc.size - byte_offset) {
+  if (byte_offset > region.size || data.size() > region.size - byte_offset) {
     throw std::runtime_error{"Failed to upload buffer view: data does not fit in desination view."};
   }
 
-  UploadBuffer(cmd, view->GetBuffer(), desc.offset + byte_offset, data);
+  UploadBuffer(cmd, view->GetBuffer(), region.offset + byte_offset, data);
 }
 
 

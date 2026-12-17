@@ -18,9 +18,11 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, std::uint64_t const vtx_coun
       .size = vtx_count * sizeof(Vector4),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination | BufferUsage::kCopySource
     }, BufferViewDesc{
-      .offset = 0,
-      .size = vtx_count * sizeof(Vector4),
-      .stride = sizeof(Vector4),
+      .region = {
+        .offset = 0,
+        .size = vtx_count * sizeof(Vector4),
+        .stride = sizeof(Vector4)
+      },
       .usage = BufferViewUsage::kShaderResource
     }, wand::CpuAccess::kNone);
 
@@ -29,9 +31,11 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, std::uint64_t const vtx_coun
       .size = vtx_count * sizeof(Vector4),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination | BufferUsage::kCopySource
     }, BufferViewDesc{
-      .offset = 0,
-      .size = vtx_count * sizeof(Vector4),
-      .stride = sizeof(Vector4),
+      .region = {
+        .offset = 0,
+        .size = vtx_count * sizeof(Vector4),
+        .stride = sizeof(Vector4)
+      },
       .usage = BufferViewUsage::kShaderResource
     }, wand::CpuAccess::kNone);
 
@@ -40,9 +44,11 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, std::uint64_t const vtx_coun
       .size = vtx_count * sizeof(Vector4),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination | BufferUsage::kCopySource
     }, BufferViewDesc{
-      .offset = 0,
-      .size = vtx_count * sizeof(Vector4),
-      .stride = sizeof(Vector4),
+      .region = {
+        .offset = 0,
+        .size = vtx_count * sizeof(Vector4),
+        .stride = sizeof(Vector4)
+      },
       .usage = BufferViewUsage::kShaderResource
     }, wand::CpuAccess::kNone);
 
@@ -51,9 +57,11 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, std::uint64_t const vtx_coun
       .size = vtx_count * sizeof(Vector2),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
     }, BufferViewDesc{
-      .offset = 0,
-      .size = vtx_count * sizeof(Vector2),
-      .stride = sizeof(Vector2),
+      .region = {
+        .offset = 0,
+        .size = vtx_count * sizeof(Vector2),
+        .stride = sizeof(Vector2)
+      },
       .usage = BufferViewUsage::kShaderResource
 
     }, wand::CpuAccess::kNone);
@@ -65,9 +73,11 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, std::uint64_t const vtx_coun
           .size = vtx_count * sizeof(Vector4),
           .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
         }, BufferViewDesc{
-          .offset = 0,
-          .size = vtx_count * sizeof(Vector4),
-          .stride = sizeof(Vector4),
+          .region = {
+            .offset = 0,
+            .size = vtx_count * sizeof(Vector4),
+            .stride = sizeof(Vector4)
+          },
           .usage = BufferViewUsage::kShaderResource
         }, wand::CpuAccess::kNone)
       : nullptr;
@@ -79,9 +89,11 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, std::uint64_t const vtx_coun
           .size = vtx_count * sizeof(Vector4U),
           .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
         }, BufferViewDesc{
-          .offset = 0,
-          .size = vtx_count * sizeof(Vector4U),
-          .stride = sizeof(Vector4U),
+          .region = {
+            .offset = 0,
+            .size = vtx_count * sizeof(Vector4U),
+            .stride = sizeof(Vector4U)
+          },
           .usage = BufferViewUsage::kShaderResource
         }, wand::CpuAccess::kNone)
       : nullptr;
@@ -91,9 +103,11 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, std::uint64_t const vtx_coun
       .size = meshlet_count * sizeof(MeshletData),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
     }, BufferViewDesc{
-      .offset = 0,
-      .size = meshlet_count * sizeof(MeshletData),
-      .stride = sizeof(MeshletData),
+      .region = {
+        .offset = 0,
+        .size = meshlet_count * sizeof(MeshletData),
+        .stride = sizeof(MeshletData)
+      },
       .usage = BufferViewUsage::kShaderResource
     }, wand::CpuAccess::kNone);
 
@@ -102,9 +116,11 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, std::uint64_t const vtx_coun
       .size = RoundToNextMultiple(vtx_idx_byte_count, 4ull),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
     }, BufferViewDesc{
-      .offset = 0,
-      .size = RoundToNextMultiple(vtx_idx_byte_count, 4ull),
-      .stride = 1,
+      .region = {
+        .offset = 0,
+        .size = RoundToNextMultiple(vtx_idx_byte_count, 4ull),
+        .stride = 1
+      },
       .usage = BufferViewUsage::kShaderResource
     }, wand::CpuAccess::kNone);
 
@@ -113,9 +129,11 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, std::uint64_t const vtx_coun
       .size = prim_idx_count * sizeof(MeshletTriangleData),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
     }, BufferViewDesc{
-      .offset = 0,
-      .size = prim_idx_count * sizeof(MeshletTriangleData),
-      .stride = sizeof(MeshletTriangleData),
+      .region = {
+        .offset = 0,
+        .size = prim_idx_count * sizeof(MeshletTriangleData),
+        .stride = sizeof(MeshletTriangleData)
+      },
       .usage = BufferViewUsage::kShaderResource
     }, wand::CpuAccess::kNone);
 
@@ -124,9 +142,11 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, std::uint64_t const vtx_coun
       .size = cull_data_count * sizeof(MeshletCullData),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
     }, BufferViewDesc{
-      .offset = 0,
-      .size = cull_data_count * sizeof(MeshletCullData),
-      .stride = sizeof(MeshletCullData),
+      .region = {
+        .offset = 0,
+        .size = cull_data_count * sizeof(MeshletCullData),
+        .stride = sizeof(MeshletCullData)
+      },
       .usage = BufferViewUsage::kShaderResource
     }, wand::CpuAccess::kNone);
 }

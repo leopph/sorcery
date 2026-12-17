@@ -81,9 +81,11 @@ auto MappedStructuredBuffer<T>::Reallocate(
     .size = element_count * sizeof(T),
     .usage = buf_usage
   }, wand::BufferViewDesc{
-    .offset = 0,
-    .size = element_count * sizeof(T),
-    .stride = sizeof(T),
+    .region = {
+      .offset = 0,
+      .size = element_count * sizeof(T),
+      .stride = sizeof(T)
+    },
     .usage = view_usage
   }, wand::CpuAccess::kWrite);
 
@@ -113,9 +115,11 @@ auto CreateStructuredBuffer(wand::GraphicsDevice& device, std::uint64_t const el
     .size = element_count * sizeof(T),
     .usage = buf_usage
   }, wand::BufferViewDesc{
-    .offset = 0,
-    .size = element_count * sizeof(T),
-    .stride = sizeof(T),
+    .region = {
+      .offset = 0,
+      .size = element_count * sizeof(T),
+      .stride = sizeof(T)
+    },
     .usage = view_usage
   }, wand::CpuAccess::kNone);
 }

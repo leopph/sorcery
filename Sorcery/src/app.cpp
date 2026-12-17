@@ -26,6 +26,34 @@
 
 
 namespace sorcery {
+namespace {
+auto CreateGraphicsDevice(CommandLineArgs const& args) -> std::unique_ptr<wand::GraphicsDevice> {
+  auto device = wand::GraphicsDevice::Create(
+#ifndef NDEBUG
+    wand::DeviceDebugLevel::kApi,
+#else
+    wand::DeviceDebugLevel::kNone,
+#endif
+    args.HasArg("swrendering") ? wand::DeviceType::kSoftware : wand::DeviceType::kHardware);
+
+  if (!device) {
+    switch (device.error()) {
+      case wand::DeviceError::kNoResourceBindingTier3:
+        throw std::runtime_error{"Failed to create graphics device: resource binding tier 3 is not supported."};
+      case wand::DeviceError::kNoShaderModel66:
+        throw std::runtime_error{"Failed to create graphics device: shader model 6.6 is not supported."};
+      case wand::DeviceError::kNoEnhancedBarriers:
+        throw std::runtime_error{"Failed to create graphics device: enhanced barriers are not supported."};
+    }
+
+    throw std::runtime_error{"Failed to create graphics device."};
+  }
+
+  return std::move(*device);
+}
+}
+
+
 struct App::Data {
   explicit Data(CommandLineArgs const& args) :
     job_system{
@@ -39,33 +67,26 @@ struct App::Data {
         return thread_count;
       }()
     },
-    graphics_device{
-#ifndef NDEBUG
-      true,
-#else
-      false,
-#endif
-      args.HasArg("swrendering")
-    } {}
+    graphics_device{CreateGraphicsDevice(args)} {}
 
 
   JobSystem job_system;
-  wand::GraphicsDevice graphics_device;
+  std::unique_ptr<wand::GraphicsDevice> graphics_device;
   Window window;
   wand::SharedDeviceHandle<wand::SwapChain> swap_chain{
-    graphics_device.CreateSwapChain(wand::SwapChainDesc{
+    graphics_device->CreateSwapChain(wand::SwapChainDesc{
       0, 0, 2, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_USAGE_RENDER_TARGET_OUTPUT, DXGI_SCALING_STRETCH
     }, static_cast<HWND>(window.GetNativeHandle()))
   };
-  rendering::FrameScheduler frame_scheduler{graphics_device};
-  rendering::TemporaryRenderTargetPool rt_pool{graphics_device};
+  rendering::FrameScheduler frame_scheduler{*graphics_device};
+  rendering::TemporaryRenderTargetPool rt_pool{*graphics_device};
   GameModule game_module;
   ObjectRegistry object_registry;
-  rendering::RenderResourceRegistry render_resource_registry{graphics_device, object_registry};
+  rendering::RenderResourceRegistry render_resource_registry{*graphics_device, object_registry};
   rendering::RenderInstanceRegistry render_instance_registry{object_registry};
-  rendering::TextureResolver texture_resolver{graphics_device, render_resource_registry};
+  rendering::TextureResolver texture_resolver{*graphics_device, render_resource_registry};
   rendering::SceneRenderer scene_renderer{
-    graphics_device, rt_pool, render_resource_registry, render_instance_registry, texture_resolver
+    *graphics_device, rt_pool, render_resource_registry, render_instance_registry, texture_resolver
   };
   AssetManager asset_manager{job_system};
   rendering::ViewList views;
@@ -93,7 +114,7 @@ App::App(CommandLineArgs const& args) :
 
 App::~App() {
   WaitRenderJobNoThrow();
-  data_->graphics_device.WaitIdle();
+  data_->graphics_device->WaitIdle();
 }
 
 
@@ -103,7 +124,7 @@ auto App::GetJobSystem() -> JobSystem& {
 
 
 auto App::GetGraphicsDevice() -> wand::GraphicsDevice& {
-  return data_->graphics_device;
+  return *data_->graphics_device;
 }
 
 
@@ -148,8 +169,8 @@ auto App::Run() -> void {
 
     if (window_resized_) {
       if (auto const [width, height]{data_->window.GetClientAreaSize()}; width != 0 && height != 0) {
-        data_->graphics_device.WaitIdle();
-        data_->graphics_device.ResizeSwapChain(*data_->swap_chain, 0, 0);
+        data_->graphics_device->WaitIdle();
+        data_->graphics_device->ResizeSwapChain(*data_->swap_chain, 0, 0);
       }
 
       window_resized_ = false;
@@ -163,7 +184,7 @@ auto App::Run() -> void {
       PrepareRenderFrame(frame);
       RecordRenderFrame(frame);
       data_->frame_scheduler.SubmitFrame(frame);
-      data_->graphics_device.Present(*data_->swap_chain);
+      data_->graphics_device->Present(*data_->swap_chain);
       data_->render_instance_registry.CollectGarbage(100uz);
       data_->render_resource_registry.CollectGarbage(100uz);
       data_->rt_pool.CollectGarbage(frame);

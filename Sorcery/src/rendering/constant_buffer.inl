@@ -14,9 +14,11 @@ MappedConstantBuffer<T>::MappedConstantBuffer(wand::GraphicsDevice& device, T co
     .size = size,
     .usage = wand::BufferUsage::kConstantBuffer
   }, wand::BufferViewDesc{
-    .offset = 0,
-    .size = size,
-    .stride = 0,
+    .region = {
+      .offset = 0,
+      .size = size,
+      .stride = 0
+    },
     .usage = wand::BufferViewUsage::kConstantBuffer
   }, wand::CpuAccess::kWrite);
 
@@ -54,9 +56,11 @@ auto CreateConstantBuffer(wand::GraphicsDevice& device) -> wand::SharedDeviceHan
     .size = size,
     .usage = wand::BufferUsage::kConstantBuffer | wand::BufferUsage::kCopyDestination
   }, wand::BufferViewDesc{
-    .offset = 0,
-    .size = size,
-    .stride = 0,
+    .region = {
+      .offset = 0,
+      .size = size,
+      .stride = 0
+    },
     .usage = wand::BufferViewUsage::kConstantBuffer
   }, wand::CpuAccess::kNone);
 }

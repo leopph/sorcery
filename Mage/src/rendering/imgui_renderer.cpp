@@ -184,14 +184,16 @@ auto ImGuiRenderer::RecordFrame(rendering::RenderFrame& frame) -> void {
   auto& vb_ptr{(vb_ptrs_[frame_idx])};
 
   if (auto const vtx_data_byte_size{draw_data->total_vtx_count * sizeof(ImDrawVert)};
-    !vb || vb->GetDesc().size < vtx_data_byte_size) {
+    !vb || vb->GetRegion().size < vtx_data_byte_size) {
     vb = CreateBufferWithView(*device_, wand::BufferDesc{
       .size = vtx_data_byte_size,
       .usage = wand::BufferUsage::kShaderResource
     }, wand::BufferViewDesc{
-      .offset = 0,
-      .size = vtx_data_byte_size,
-      .stride = static_cast<UINT>(sizeof(ImDrawVert)),
+      .region = {
+        .offset = 0,
+        .size = vtx_data_byte_size,
+        .stride = static_cast<UINT>(sizeof(ImDrawVert))
+      },
       .usage = wand::BufferViewUsage::kShaderResource
     }, wand::CpuAccess::kWrite);
     vb->GetBuffer()->SetDebugName(L"UI Vertex Buffer");
@@ -239,10 +241,9 @@ auto ImGuiRenderer::RecordFrame(rendering::RenderFrame& frame) -> void {
 
   cmd.SetBlendFactor(std::array{0.f, 0.f, 0.f, 0.f});
   cmd.SetIndexBuffer(*ib, idx_format);
-  cmd.SetPipelineParameters(PIPELINE_PARAM_INDEX(ImGuiDrawParams, proj_mtx),
-    std::span{std::bit_cast<UINT const*>(&proj_mtx), 16});
-  cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(ImGuiDrawParams, samp_idx), samp_.Get());
-  cmd.SetShaderResource(PIPELINE_PARAM_INDEX(ImGuiDrawParams, vb_idx), *vb);
+  cmd.SetPipelineParameter(WAND_PARAM(ImGuiDrawParams, proj_mtx), proj_mtx);
+  cmd.SetPipelineParameter(WAND_PARAM(ImGuiDrawParams, samp_idx), samp_.Get());
+  cmd.SetShaderResource(WAND_PARAM(ImGuiDrawParams, vb_idx), *vb);
   cmd.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   cmd.SetRenderTargets(std::span{std::array{(&rt)}.data(), 1}, nullptr);
   cmd.SetViewports(std::array<D3D12_VIEWPORT, 1>{
@@ -288,9 +289,9 @@ auto ImGuiRenderer::RecordFrame(rendering::RenderFrame& frame) -> void {
         });
 
         if (auto const tex = ResolveImGuiTexture(draw_cmd.GetTexID(), frame_idx)) {
-          cmd.SetShaderResource(PIPELINE_PARAM_INDEX(ImGuiDrawParams, tex_idx), *tex);
+          cmd.SetShaderResource(WAND_PARAM(ImGuiDrawParams, tex_idx), *tex);
         } else {
-          cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(ImGuiDrawParams, tex_idx), INVALID_RES_IDX);
+          cmd.SetPipelineParameter(WAND_PARAM(ImGuiDrawParams, tex_idx), INVALID_RES_IDX);
         }
 
         cmd.DrawIndexedInstanced(draw_cmd.ElemCount, 1, draw_cmd.IdxOffset + global_idx_offset,

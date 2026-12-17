@@ -220,7 +220,7 @@ auto EnsureStructuredBufferCapacity(
     return;
   }
 
-  auto const current_capacity = view ? view->GetDesc().size / sizeof(T) : 0;
+  auto const current_capacity = view ? view->GetRegion().size / sizeof(T) : 0;
 
   if (current_capacity >= required_count) {
     return;
@@ -980,25 +980,25 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
          bone_begin_local_idx, bone_count, world_to_local_mtx] : frame_packet.skinning_data) {
     auto const& geom_batch = frame_packet.geom_batches[geom_batch_local_idx];
 
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(VertexSkinningDrawParams, vtx_buf_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(VertexSkinningDrawParams, vtx_buf_idx),
       *frame_packet.buffer_views[original_vertex_buf_local_idx]);
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(VertexSkinningDrawParams, norm_buf_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(VertexSkinningDrawParams, norm_buf_idx),
       *frame_packet.buffer_views[original_normal_buf_local_idx]);
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(VertexSkinningDrawParams, tan_buf_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(VertexSkinningDrawParams, tan_buf_idx),
       *frame_packet.buffer_views[original_tangent_buf_local_idx]);
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(VertexSkinningDrawParams, bone_weight_buf_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(VertexSkinningDrawParams, bone_weight_buf_idx),
       *frame_packet.buffer_views[geom_batch.bone_weight_buf_local_idx]);
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(VertexSkinningDrawParams, bone_idx_buf_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(VertexSkinningDrawParams, bone_idx_buf_idx),
       *frame_packet.buffer_views[geom_batch.bone_idx_buf_local_idx]);
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(VertexSkinningDrawParams, bone_buf_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(VertexSkinningDrawParams, bone_buf_idx),
       *frame_packet.buffer_views[bone_matrix_buf_local_idx]);
-    prepass_cmd.SetUnorderedAccess(PIPELINE_PARAM_INDEX(VertexSkinningDrawParams, skinned_vtx_buf_idx),
+    prepass_cmd.SetUnorderedAccess(WAND_PARAM(VertexSkinningDrawParams, skinned_vtx_buf_idx),
       *frame_packet.buffer_views[geom_batch.pos_buf_local_idx]);
-    prepass_cmd.SetUnorderedAccess(PIPELINE_PARAM_INDEX(VertexSkinningDrawParams, skinned_norm_buf_idx),
+    prepass_cmd.SetUnorderedAccess(WAND_PARAM(VertexSkinningDrawParams, skinned_norm_buf_idx),
       *frame_packet.buffer_views[geom_batch.norm_buf_local_idx]);
-    prepass_cmd.SetUnorderedAccess(PIPELINE_PARAM_INDEX(VertexSkinningDrawParams, skinned_tan_buf_idx),
+    prepass_cmd.SetUnorderedAccess(WAND_PARAM(VertexSkinningDrawParams, skinned_tan_buf_idx),
       *frame_packet.buffer_views[geom_batch.tan_buf_local_idx]);
-    prepass_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(VertexSkinningDrawParams, vtx_count), geom_batch.vtx_count);
+    prepass_cmd.SetPipelineParameter(WAND_PARAM(VertexSkinningDrawParams, vtx_count), geom_batch.vtx_count);
     prepass_cmd.Dispatch(
       static_cast<UINT>(std::ceil(static_cast<float>(geom_batch.vtx_count) / static_cast<float>(SKINNING_CS_THREADS))),
       1, 1);
@@ -1024,27 +1024,26 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     auto const& cube_geom = frame_packet.geom_batches[frame_packet.cube_geom_local_idx];
 
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(IrradianceDrawParams, meshlet_buf_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, meshlet_buf_idx),
       *frame_packet.buffer_views[cube_geom.meshlet_buf_local_idx]);
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(IrradianceDrawParams, vertex_idx_buf_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, vertex_idx_buf_idx),
       *frame_packet.buffer_views[cube_geom.vtx_idx_buf_local_idx]);
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(IrradianceDrawParams, prim_idx_buf_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, prim_idx_buf_idx),
       *frame_packet.buffer_views[cube_geom.prim_idx_buf_local_idx]);
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(IrradianceDrawParams, pos_buf_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, pos_buf_idx),
       *frame_packet.buffer_views[cube_geom.pos_buf_local_idx]);
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(IrradianceDrawParams, environment_map_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, environment_map_idx),
       *frame_packet.skybox_cubemap);
-    prepass_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(IrradianceDrawParams, bi_clamp_samp_idx),
+    prepass_cmd.SetPipelineParameter(WAND_PARAM(IrradianceDrawParams, bi_clamp_samp_idx),
       samp_bi_clamp_.Get());
 
     auto const view_matrices{MakeCubeFaceViewMatrices(Vector3::Zero())};
     auto const proj_mtx{TransformProjectionMatrixForRendering(Matrix4::PerspectiveFov(ToRadians(90), 1, .1F, 10.F))};
 
     for (auto i{0U}; i < 6U; i++) {
-      prepass_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(IrradianceDrawParams, rt_idx), i);
+      prepass_cmd.SetPipelineParameter(WAND_PARAM(IrradianceDrawParams, rt_idx), i);
       auto const view_proj_mtx{view_matrices[i] * proj_mtx};
-      prepass_cmd.SetPipelineParameters(PIPELINE_PARAM_INDEX(IrradianceDrawParams, view_proj_mtx),
-        std::span{std::bit_cast<UINT const*>(view_proj_mtx.GetData()), 16});
+      prepass_cmd.SetPipelineParameter(WAND_PARAM(IrradianceDrawParams, view_proj_mtx), view_proj_mtx);
 
       DrawSubmesh(1, 0, 0, {}, {}, {}, prepass_cmd);
     }
@@ -1056,17 +1055,17 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     prepass_cmd.SetPipelineState(*frame_packet.envmap_prefilter_pso);
     prepass_cmd.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     auto const& cube_geom = frame_packet.geom_batches[frame_packet.cube_geom_local_idx];
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(EnvmapPrefilterDrawParams, meshlet_buf_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, meshlet_buf_idx),
       *frame_packet.buffer_views[cube_geom.meshlet_buf_local_idx]);
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(EnvmapPrefilterDrawParams, vertex_idx_buf_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, vertex_idx_buf_idx),
       *frame_packet.buffer_views[cube_geom.vtx_idx_buf_local_idx]);
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(EnvmapPrefilterDrawParams, prim_idx_buf_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, prim_idx_buf_idx),
       *frame_packet.buffer_views[cube_geom.prim_idx_buf_local_idx]);
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(EnvmapPrefilterDrawParams, pos_buf_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, pos_buf_idx),
       *frame_packet.buffer_views[cube_geom.pos_buf_local_idx]);
-    prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(EnvmapPrefilterDrawParams, env_map_idx),
+    prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, env_map_idx),
       *frame_packet.skybox_cubemap);
-    prepass_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(EnvmapPrefilterDrawParams, tri_clamp_samp_idx),
+    prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, tri_clamp_samp_idx),
       samp_tri_clamp_.Get());
 
     auto const& envmap_desc{frame_packet.prefiltered_env_map->GetDesc()};
@@ -1091,17 +1090,16 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
       prepass_cmd.ClearRenderTarget(*frame_packet.prefiltered_env_map, std::array{0.F, 0.F, 0.F, 1.F}, {}, mip);
 
       auto const roughness{static_cast<float>(mip) / static_cast<float>(mip_count - 1)};
-      prepass_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(EnvmapPrefilterDrawParams, roughness),
-        *std::bit_cast<UINT const*>(&roughness));
+      prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, roughness),
+        roughness);
 
       auto const view_matrices{MakeCubeFaceViewMatrices(Vector3::Zero())};
       auto const proj_mtx{TransformProjectionMatrixForRendering(Matrix4::PerspectiveFov(ToRadians(90), 1, .1F, 10.F))};
 
       for (auto i{0U}; i < 6U; i++) {
-        prepass_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(EnvmapPrefilterDrawParams, rt_idx), i);
+        prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, rt_idx), i);
         auto const view_proj_mtx{view_matrices[i] * proj_mtx};
-        prepass_cmd.SetPipelineParameters(PIPELINE_PARAM_INDEX(EnvmapPrefilterDrawParams, view_proj_mtx),
-          std::span{std::bit_cast<UINT const*>(view_proj_mtx.GetData()), 16});
+        prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, view_proj_mtx), view_proj_mtx);
 
         DrawSubmesh(1, 0, 0, {}, {}, {}, prepass_cmd);
       }
@@ -1241,47 +1239,47 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     cam_cmd.ClearRenderTarget(*velocity_rt->GetColorTex(), std::array{0.0f, 0.0f, 0.0f, 0.0f}, {});
     cam_cmd.ClearDepthStencil(*depth_rt->GetDepthStencilTex(), D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR_VALUE, 0, {});
 
-    cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(GBufferDrawParams, mtl_samp_idx), samp_af16_wrap_.Get());
-    cam_cmd.SetConstantBuffer(PIPELINE_PARAM_INDEX(GBufferDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
-    cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(GBufferDrawParams, jitter_x),
-      *std::bit_cast<UINT const*>(&prepared_cam.jitter_ndc[0]));
-    cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(GBufferDrawParams, jitter_y),
-      *std::bit_cast<UINT const*>(&prepared_cam.jitter_ndc[1]));
-    cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(GBufferDrawParams, prev_jitter_x),
-      *std::bit_cast<UINT const*>(&prepared_cam.prev_jitter_ndc[0]));
-    cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(GBufferDrawParams, prev_jitter_y),
-      *std::bit_cast<UINT const*>(&prepared_cam.prev_jitter_ndc[1]));
+    cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, mtl_samp_idx), samp_af16_wrap_.Get());
+    cam_cmd.SetConstantBuffer(WAND_PARAM(GBufferDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
+    cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, jitter_x),
+      prepared_cam.jitter_ndc[0]);
+    cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, jitter_y),
+      prepared_cam.jitter_ndc[1]);
+    cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, prev_jitter_x),
+      prepared_cam.prev_jitter_ndc[0]);
+    cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, prev_jitter_y),
+      prepared_cam.prev_jitter_ndc[1]);
 
     for (auto const& geom_batch : frame_packet.geom_batches) {
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(GBufferDrawParams, pos_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, pos_buf_idx),
         *frame_packet.buffer_views[geom_batch.pos_buf_local_idx]);
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(GBufferDrawParams, norm_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, norm_buf_idx),
         *frame_packet.buffer_views[geom_batch.norm_buf_local_idx]);
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(GBufferDrawParams, tan_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, tan_buf_idx),
         *frame_packet.buffer_views[geom_batch.tan_buf_local_idx]);
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(GBufferDrawParams, uv_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, uv_buf_idx),
         *frame_packet.buffer_views[geom_batch.uv_buf_local_idx]);
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(GBufferDrawParams, vertex_idx_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, vertex_idx_buf_idx),
         *frame_packet.buffer_views[geom_batch.vtx_idx_buf_local_idx]);
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(GBufferDrawParams, prim_idx_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, prim_idx_buf_idx),
         *frame_packet.buffer_views[geom_batch.prim_idx_buf_local_idx]);
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(GBufferDrawParams, meshlet_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, meshlet_buf_idx),
         *frame_packet.buffer_views[geom_batch.meshlet_buf_local_idx]);
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(GBufferDrawParams, cull_data_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, cull_data_buf_idx),
         *frame_packet.buffer_views[geom_batch.cull_data_buf_local_idx]);
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(GBufferDrawParams, idx32), geom_batch.idx32);
+      cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, idx32), geom_batch.idx32);
 
       if (geom_batch.skinning_data_local_idx != frame_packet_invalid_idx) {
         if (auto const& skinning_data = frame_packet.skinning_data[geom_batch.skinning_data_local_idx];
           skinning_data.prev_frame_vertex_buf_local_idx != frame_packet_invalid_idx) {
-          cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(GBufferDrawParams, prev_frame_pos_buf_idx),
+          cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, prev_frame_pos_buf_idx),
             *frame_packet.buffer_views[skinning_data.prev_frame_vertex_buf_local_idx]);
         } else {
-          cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(GBufferDrawParams, prev_frame_pos_buf_idx),
+          cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, prev_frame_pos_buf_idx),
             INVALID_RES_IDX);
         }
       } else {
-        cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(GBufferDrawParams, prev_frame_pos_buf_idx),
+        cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, prev_frame_pos_buf_idx),
           INVALID_RES_IDX);
       }
 
@@ -1296,7 +1294,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
         SetPerInstanceConstants(per_inst_cb, instance.local_to_world_mtx, cam_view.view_mtx, cam_view.proj_mtx,
           instance.prev_local_to_world_mtx, instance.max_abs_scaling,
           geom_batch.skinning_data_local_idx != frame_packet_invalid_idx);
-        cam_cmd.SetConstantBuffer(PIPELINE_PARAM_INDEX(GBufferDrawParams, per_inst_cb_idx),
+        cam_cmd.SetConstantBuffer(WAND_PARAM(GBufferDrawParams, per_inst_cb_idx),
           *per_inst_cb.GetBufferView());
 
         for (auto const& mtl_group : mtl_groups) {
@@ -1307,16 +1305,16 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
             continue;
           }
 
-          cam_cmd.SetConstantBuffer(PIPELINE_PARAM_INDEX(GBufferDrawParams, mtl_idx),
+          cam_cmd.SetConstantBuffer(WAND_PARAM(GBufferDrawParams, mtl_idx),
             *frame_packet.buffer_views[mtl_buf_local_idx]);
 
           auto const submeshes = std::span{frame_packet.submesh_data}.subspan(mtl_group.first_submesh,
             mtl_group.submesh_count);
 
           for (auto const& submesh : submeshes) {
-            DrawSubmesh(submesh, PIPELINE_PARAM_INDEX(GBufferDrawParams, meshlet_count),
-              PIPELINE_PARAM_INDEX(GBufferDrawParams, meshlet_offset),
-              PIPELINE_PARAM_INDEX(GBufferDrawParams, base_vertex),
+            DrawSubmesh(submesh, WAND_PARAM(GBufferDrawParams, meshlet_count),
+              WAND_PARAM(GBufferDrawParams, meshlet_offset),
+              WAND_PARAM(GBufferDrawParams, base_vertex),
               cam_cmd);
           }
         }
@@ -1343,79 +1341,79 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     // Deferred lighting pass
 
     cam_cmd.SetPipelineState(*frame_packet.deferred_lighting_pso);
-    cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, gbuffer0_idx),
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer0_idx),
       *gbuffer0_rt->GetColorTex());
-    cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, gbuffer1_idx),
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer1_idx),
       *gbuffer1_rt->GetColorTex());
-    cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, gbuffer2_idx),
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer2_idx),
       *gbuffer2_rt->GetColorTex());
-    cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, gbuffer3_idx),
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer3_idx),
       *gbuffer3_rt->GetColorTex());
-    cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, depth_tex_idx),
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, depth_tex_idx),
       *depth_sample_rt->GetDepthStencilTex());
 
-    cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, ssao_tex_idx), *ssao_tex);
-    cam_cmd.SetConstantBuffer(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
-    cam_cmd.SetConstantBuffer(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, cam_light_data_buf_idx),
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, ssao_tex_idx), *ssao_tex);
+    cam_cmd.SetConstantBuffer(WAND_PARAM(DeferredLightingDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
+    cam_cmd.SetConstantBuffer(WAND_PARAM(DeferredLightingDrawParams, cam_light_data_buf_idx),
       *camera_lighting_data_bufs_[frame.GetIndex()].cbvs[cam_idx]);
     if (auto const& pos_shadow_buf = pos_shadow_bufs_[frame.GetIndex()]) {
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, pos_shadow_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, pos_shadow_buf_idx),
         *pos_shadow_buf);
     } else {
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, pos_shadow_buf_idx),
+      cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, pos_shadow_buf_idx),
         INVALID_RES_IDX);
     }
 
     if (auto const& vis_light_buf = vis_light_bufs_[frame.GetIndex()]) {
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, visible_light_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, visible_light_buf_idx),
         *vis_light_buf);
     } else {
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, visible_light_buf_idx),
+      cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, visible_light_buf_idx),
         INVALID_RES_IDX);
     }
     if (auto const& light_buf = light_bufs_[frame.GetIndex()]) {
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, light_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, light_buf_idx),
         *light_buf);
     } else {
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, light_buf_idx),
+      cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, light_buf_idx),
         INVALID_RES_IDX);
     }
-    cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, pos_shadow_atlas_idx),
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, pos_shadow_atlas_idx),
       *pos_shadow_atlas_->GetTex());
-    cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, dir_shadow_arr_idx),
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, dir_shadow_arr_idx),
       *dir_shadow_map_arr_->GetTex());
 
-    cam_cmd.SetConstantBuffer(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, per_frame_cb_idx),
+    cam_cmd.SetConstantBuffer(WAND_PARAM(DeferredLightingDrawParams, per_frame_cb_idx),
       *per_frame_cb.GetBufferView());
     if (frame_packet.irradiance_map) {
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, irradiance_map_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, irradiance_map_idx),
         *frame_packet.irradiance_map);
     } else {
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, irradiance_map_idx),
+      cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, irradiance_map_idx),
         INVALID_RES_IDX);
     }
     if (frame_packet.prefiltered_env_map) {
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, prefiltered_env_map_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, prefiltered_env_map_idx),
         *frame_packet.prefiltered_env_map);
     } else {
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, prefiltered_env_map_idx),
+      cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, prefiltered_env_map_idx),
         INVALID_RES_IDX);
     }
-    cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, brdf_integration_map_idx),
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, brdf_integration_map_idx),
       *brdf_integration_map_);
 
-    cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, shadow_samp_idx),
+    cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, shadow_samp_idx),
 #ifdef REVERSE_Z
       samp_cmp_pcf_ge_.Get()
 #else
       samp_cmp_pcf_le_.Get()
 #endif
     );
-    cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, point_clamp_samp_idx),
+    cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, point_clamp_samp_idx),
       samp_point_clamp_.Get());
-    cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, bi_clamp_samp_idx),
+    cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, bi_clamp_samp_idx),
       samp_bi_clamp_.Get());
-    cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(DeferredLightingDrawParams, tri_clamp_samp_idx),
+    cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, tri_clamp_samp_idx),
       samp_tri_clamp_.Get());
 
 
@@ -1429,24 +1427,24 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     // SSR pass
     if (frame_packet.ssr_enabled) {
       cam_cmd.SetPipelineState(*frame_packet.ssr_pso);
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SsrDrawParams, depth_tex_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(SsrDrawParams, depth_tex_idx),
         *depth_sample_rt->GetDepthStencilTex());
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SsrDrawParams, lit_scene_tex_idx), *color_hdr_rt->GetColorTex());
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SsrDrawParams, gbuffer1_tex_idx), *gbuffer1_rt->GetColorTex());
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SsrDrawParams, gbuffer2_tex_idx), *gbuffer2_rt->GetColorTex());
+      cam_cmd.SetShaderResource(WAND_PARAM(SsrDrawParams, lit_scene_tex_idx), *color_hdr_rt->GetColorTex());
+      cam_cmd.SetShaderResource(WAND_PARAM(SsrDrawParams, gbuffer1_tex_idx), *gbuffer1_rt->GetColorTex());
+      cam_cmd.SetShaderResource(WAND_PARAM(SsrDrawParams, gbuffer2_tex_idx), *gbuffer2_rt->GetColorTex());
 
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SsrDrawParams, point_clamp_samp_idx), samp_point_clamp_.Get());
-      cam_cmd.SetConstantBuffer(PIPELINE_PARAM_INDEX(SsrDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SsrDrawParams, max_roughness),
-        *std::bit_cast<UINT const*>(&frame_packet.ssr_params.max_roughness));
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SsrDrawParams, thickness_vs),
-        *std::bit_cast<UINT const*>(&frame_packet.ssr_params.thickness_vs));
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SsrDrawParams, stride),
-        *std::bit_cast<UINT const*>(&frame_packet.ssr_params.stride));
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SsrDrawParams, max_trace_dist_vs),
-        *std::bit_cast<UINT const*>(&frame_packet.ssr_params.max_trace_dist_vs));
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SsrDrawParams, ray_start_bias_vs),
-        *std::bit_cast<UINT const*>(&frame_packet.ssr_params.ray_start_bias_vs));
+      cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, point_clamp_samp_idx), samp_point_clamp_.Get());
+      cam_cmd.SetConstantBuffer(WAND_PARAM(SsrDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
+      cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, max_roughness),
+        frame_packet.ssr_params.max_roughness);
+      cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, thickness_vs),
+        frame_packet.ssr_params.thickness_vs);
+      cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, stride),
+        frame_packet.ssr_params.stride);
+      cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, max_trace_dist_vs),
+        frame_packet.ssr_params.max_trace_dist_vs);
+      cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, ray_start_bias_vs),
+        frame_packet.ssr_params.ray_start_bias_vs);
 
       RenderTarget::Desc const ssr_rt_desc{
         transient_rt_width, transient_rt_height, frame_packet.color_buffer_format, std::nullopt,
@@ -1463,11 +1461,11 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
       cam_cmd.DrawInstanced(3, 1, 0, 0);
 
       cam_cmd.SetPipelineState(*frame_packet.ssr_compose_pso);
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SsrComposeDrawParams, ssr_tex_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(SsrComposeDrawParams, ssr_tex_idx),
         *ssr_rt->GetColorTex());
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SsrComposeDrawParams, lit_scene_tex_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(SsrComposeDrawParams, lit_scene_tex_idx),
         *color_hdr_rt->GetColorTex());
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SsrComposeDrawParams, point_clamp_samp_idx),
+      cam_cmd.SetPipelineParameter(WAND_PARAM(SsrComposeDrawParams, point_clamp_samp_idx),
         samp_point_clamp_.Get());
 
       RenderTarget::Desc const ssr_compose_rt_desc{
@@ -1495,17 +1493,17 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
       auto const& cube_geom = frame_packet.geom_batches[frame_packet.cube_geom_local_idx];
 
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SkyboxDrawParams, pos_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(SkyboxDrawParams, pos_buf_idx),
         *frame_packet.buffer_views[cube_geom.pos_buf_local_idx]);
-      cam_cmd.SetConstantBuffer(PIPELINE_PARAM_INDEX(SkyboxDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SkyboxDrawParams, cubemap_idx),
+      cam_cmd.SetConstantBuffer(WAND_PARAM(SkyboxDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
+      cam_cmd.SetShaderResource(WAND_PARAM(SkyboxDrawParams, cubemap_idx),
         *frame_packet.skybox_cubemap);
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SkyboxDrawParams, samp_idx), samp_af16_clamp_.Get());
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SkyboxDrawParams, vertex_idx_buf_idx),
+      cam_cmd.SetPipelineParameter(WAND_PARAM(SkyboxDrawParams, samp_idx), samp_af16_clamp_.Get());
+      cam_cmd.SetShaderResource(WAND_PARAM(SkyboxDrawParams, vertex_idx_buf_idx),
         *frame_packet.buffer_views[cube_geom.vtx_idx_buf_local_idx]);
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SkyboxDrawParams, prim_idx_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(SkyboxDrawParams, prim_idx_buf_idx),
         *frame_packet.buffer_views[cube_geom.prim_idx_buf_local_idx]);
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SkyboxDrawParams, meshlet_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(SkyboxDrawParams, meshlet_buf_idx),
         *frame_packet.buffer_views[cube_geom.meshlet_buf_local_idx]);
 
       DrawSubmesh(1, 0, 0, {}, {}, {}, cam_cmd);
@@ -1531,21 +1529,21 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
       cam_cmd.SetPipelineState(*frame_packet.taa_resolve_pso);
       cam_cmd.SetRenderTargets(std::array{static_cast<wand::Texture const*>(taa_rt->GetColorTex().get())}, nullptr);
 
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(TaaResolveDrawParams, color_tex_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(TaaResolveDrawParams, color_tex_idx),
         *color_hdr_rt->GetColorTex());
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(TaaResolveDrawParams, accum_tex_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(TaaResolveDrawParams, accum_tex_idx),
         accum_tex);
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(TaaResolveDrawParams, depth_tex_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(TaaResolveDrawParams, depth_tex_idx),
         *depth_sample_rt->GetDepthStencilTex());
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(TaaResolveDrawParams, velocity_tex_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(TaaResolveDrawParams, velocity_tex_idx),
         *velocity_rt->GetColorTex());
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(TaaResolveDrawParams, linear_samp_idx),
+      cam_cmd.SetPipelineParameter(WAND_PARAM(TaaResolveDrawParams, linear_samp_idx),
         samp_bi_clamp_.Get());
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(TaaResolveDrawParams, jitter_x),
-        std::bit_cast<UINT const>(prepared_cam.jitter_ndc[0]));
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(TaaResolveDrawParams, jitter_y),
-        std::bit_cast<UINT const>(prepared_cam.jitter_ndc[1]));
-      cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(TaaResolveDrawParams, reset_history),
+      cam_cmd.SetPipelineParameter(WAND_PARAM(TaaResolveDrawParams, jitter_x),
+        prepared_cam.jitter_ndc[0]);
+      cam_cmd.SetPipelineParameter(WAND_PARAM(TaaResolveDrawParams, jitter_y),
+        prepared_cam.jitter_ndc[1]);
+      cam_cmd.SetPipelineParameter(WAND_PARAM(TaaResolveDrawParams, reset_history),
         extracted_cam.accum_tex_empty ? 1u : 0u);
 
       cam_cmd.ClearRenderTarget(*taa_rt->GetColorTex(), std::array{0.0f, 0.0f, 0.0f, 1.0f}, {});
@@ -1561,10 +1559,10 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     cam_cmd.SetScissorRects(std::span{&cam_view.scissor, 1});
 
     cam_cmd.SetPipelineState(*frame_packet.post_process_pso);
-    cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(PostProcessDrawParams, in_tex_idx), *post_process_input_tex);
-    cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(PostProcessDrawParams, inv_gamma),
-      *std::bit_cast<UINT*>(&frame_packet.inv_gamma));
-    cam_cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(PostProcessDrawParams, bi_clamp_samp_idx), samp_bi_clamp_.Get());
+    cam_cmd.SetShaderResource(WAND_PARAM(PostProcessDrawParams, in_tex_idx), *post_process_input_tex);
+    cam_cmd.SetPipelineParameter(WAND_PARAM(PostProcessDrawParams, inv_gamma),
+      frame_packet.inv_gamma);
+    cam_cmd.SetPipelineParameter(WAND_PARAM(PostProcessDrawParams, bi_clamp_samp_idx), samp_bi_clamp_.Get());
     cam_cmd.SetRenderTargets(std::span{
       std::array{static_cast<wand::Texture const*>(target_rt.GetColorTex().get())}.data(), 1
     }, nullptr);
@@ -1574,11 +1572,11 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     if (frame_packet.gizmo_data.line_count > 0) {
       cam_cmd.SetPipelineState(*frame_packet.line_gizmo_pso);
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(GizmoDrawParams, vertex_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(GizmoDrawParams, vertex_buf_idx),
         *line_gizmo_vertex_data_buffers_[frame_idx].GetBufferView());
-      cam_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(GizmoDrawParams, color_buf_idx),
+      cam_cmd.SetShaderResource(WAND_PARAM(GizmoDrawParams, color_buf_idx),
         *gizmo_color_buffers_[frame_idx].GetBufferView());
-      cam_cmd.SetConstantBuffer(PIPELINE_PARAM_INDEX(GizmoDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
+      cam_cmd.SetConstantBuffer(WAND_PARAM(GizmoDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
       cam_cmd.SetRenderTargets(std::span{
         std::array{static_cast<wand::Texture const*>(target_rt.GetColorTex().get())}.data(), 1
       }, nullptr);
@@ -2667,9 +2665,11 @@ auto SceneRenderer::EnsureCameraLightingBufferCapacity(
 
   for (auto i = 0uz; i < new_capacity; ++i) {
     new_cbvs.emplace_back(device.CreateBufferView(wand::BufferViewDesc{
-      .offset = i * stride,
-      .size = stride,
-      .stride = 0,
+      .region = {
+        .offset = i * stride,
+        .size = stride,
+        .stride = 0
+      },
       .usage = wand::BufferViewUsage::kConstantBuffer
     }, new_buffer));
   }
@@ -2687,7 +2687,7 @@ auto SceneRenderer::RecordDirectionalShadows(
   wand::CommandList& cmd
 ) -> void {
   cmd.SetPipelineState(*frame_packet.shadow_pso);
-  cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, samp_idx), samp_af16_wrap_.Get());
+  cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, samp_idx), samp_af16_wrap_.Get());
   cmd.SetRenderTargets({}, dir_shadow_map_arr_->GetTex().get());
   cmd.ClearDepthStencil(*dir_shadow_map_arr_->GetTex(), D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR_VALUE, 0, {});
 
@@ -2706,7 +2706,7 @@ auto SceneRenderer::RecordPositionalShadows(
   wand::CommandList& cmd
 ) -> void {
   cmd.SetPipelineState(*frame_packet.shadow_pso);
-  cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, samp_idx), samp_af16_wrap_.Get());
+  cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, samp_idx), samp_af16_wrap_.Get());
   cmd.SetRenderTargets({}, pos_shadow_atlas_->GetTex().get());
   cmd.ClearDepthStencil(*pos_shadow_atlas_->GetTex(), D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR_VALUE, 0, {});
 
@@ -3073,7 +3073,7 @@ auto SceneRenderer::RecordGpuInitWork(RenderFrame& frame) const -> void {
 auto SceneRenderer::RecordDepthOnlyPass(ExtractedFrameData const& frame_packet, RenderFrame const& frame,
                                         PreparedView const& view, std::uint32_t const rt_idx,
                                         wand::CommandList& cmd) -> void {
-  cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, rt_idx), rt_idx);
+  cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, rt_idx), rt_idx);
 
   cmd.SetViewports(std::span{&view.viewport, 1});
   cmd.SetScissorRects(std::span{&view.scissor, 1});
@@ -3081,22 +3081,22 @@ auto SceneRenderer::RecordDepthOnlyPass(ExtractedFrameData const& frame_packet, 
   auto& per_view_cb{AcquirePerViewConstantBuffer(frame.GetIndex())};
   SetPerViewConstants(per_view_cb, view.view_mtx, view.proj_mtx, view.view_proj_mtx, {}, view.frustum_ws,
     view.near_plane, view.far_plane, static_cast<int>(view.viewport.Width), static_cast<int>(view.viewport.Height));
-  cmd.SetConstantBuffer(PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, per_view_cb_idx), *per_view_cb.GetBufferView());
+  cmd.SetConstantBuffer(WAND_PARAM(DepthOnlyDrawParams, per_view_cb_idx), *per_view_cb.GetBufferView());
 
   for (auto const& geom_batch : frame_packet.geom_batches) {
-    cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, pos_buf_idx),
+    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, pos_buf_idx),
       *frame_packet.buffer_views[geom_batch.pos_buf_local_idx]);
-    cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, uv_buf_idx),
+    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, uv_buf_idx),
       *frame_packet.buffer_views[geom_batch.uv_buf_local_idx]);
-    cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, vertex_idx_buf_idx),
+    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, vertex_idx_buf_idx),
       *frame_packet.buffer_views[geom_batch.vtx_idx_buf_local_idx]);
-    cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, prim_idx_buf_idx),
+    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, prim_idx_buf_idx),
       *frame_packet.buffer_views[geom_batch.prim_idx_buf_local_idx]);
-    cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, meshlet_buf_idx),
+    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, meshlet_buf_idx),
       *frame_packet.buffer_views[geom_batch.meshlet_buf_local_idx]);
-    cmd.SetShaderResource(PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, cull_data_buf_idx),
+    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, cull_data_buf_idx),
       *frame_packet.buffer_views[geom_batch.cull_data_buf_local_idx]);
-    cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, idx32), geom_batch.idx32);
+    cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, idx32), geom_batch.idx32);
 
     auto const instances = std::span{frame_packet.instance_data}.subspan(geom_batch.first_instance,
       geom_batch.instance_count);
@@ -3108,7 +3108,7 @@ auto SceneRenderer::RecordDepthOnlyPass(ExtractedFrameData const& frame_packet, 
       auto& per_inst_cb{AcquirePerInstanceConstantBuffer(frame.GetIndex())};
       SetPerInstanceConstants(per_inst_cb, instance.local_to_world_mtx, view.view_mtx, view.proj_mtx, {},
         instance.max_abs_scaling, geom_batch.skinning_data_local_idx != frame_packet_invalid_idx);
-      cmd.SetConstantBuffer(PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, per_inst_cb_idx),
+      cmd.SetConstantBuffer(WAND_PARAM(DepthOnlyDrawParams, per_inst_cb_idx),
         *per_inst_cb.GetBufferView());
 
       for (auto const& mtl_group : mtl_groups) {
@@ -3119,16 +3119,16 @@ auto SceneRenderer::RecordDepthOnlyPass(ExtractedFrameData const& frame_packet, 
           continue;
         }
 
-        cmd.SetConstantBuffer(PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, mtl_idx),
+        cmd.SetConstantBuffer(WAND_PARAM(DepthOnlyDrawParams, mtl_idx),
           *frame_packet.buffer_views[mtl_buf_local_idx]);
 
         auto const submeshes = std::span{frame_packet.submesh_data}.subspan(mtl_group.first_submesh,
           mtl_group.submesh_count);
 
         for (auto const& submesh : submeshes) {
-          DrawSubmesh(submesh, PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, meshlet_count),
-            PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, meshlet_offset),
-            PIPELINE_PARAM_INDEX(DepthOnlyDrawParams, base_vertex),
+          DrawSubmesh(submesh, WAND_PARAM(DepthOnlyDrawParams, meshlet_count),
+            WAND_PARAM(DepthOnlyDrawParams, meshlet_offset),
+            WAND_PARAM(DepthOnlyDrawParams, base_vertex),
             cmd);
         }
       }
@@ -3137,10 +3137,10 @@ auto SceneRenderer::RecordDepthOnlyPass(ExtractedFrameData const& frame_packet, 
 }
 
 
-auto SceneRenderer::DrawSubmesh(SubmeshData const& submesh, std::optional<UINT> const meshlet_count_param_idx,
-                                std::optional<UINT> const meshlet_offset_param_idx,
-                                std::optional<UINT> const base_vertex_param_idx,
-                                wand::CommandList const& cmd) -> void {
+auto SceneRenderer::DrawSubmesh(SubmeshData const& submesh, std::optional<wand::ParamField<UINT>> const meshlet_count_param_idx,
+                                std::optional<wand::ParamField<UINT>> const meshlet_offset_param_idx,
+                                std::optional<wand::ParamField<UINT>> const base_vertex_param_idx,
+                                wand::CommandList& cmd) -> void {
   DrawSubmesh(submesh.meshlet_count, submesh.first_meshlet, submesh.base_vertex, meshlet_count_param_idx,
     meshlet_offset_param_idx, base_vertex_param_idx, cmd);
 }
@@ -3148,10 +3148,10 @@ auto SceneRenderer::DrawSubmesh(SubmeshData const& submesh, std::optional<UINT> 
 
 auto SceneRenderer::DrawSubmesh(UINT const submesh_meshlet_count, UINT const submesh_meshlet_offset,
                                 UINT const submesh_base_vertex,
-                                std::optional<UINT> const meshlet_count_param_idx,
-                                std::optional<UINT> const meshlet_offset_param_idx,
-                                std::optional<UINT> const base_vertex_param_idx,
-                                wand::CommandList const& cmd) -> void {
+                                std::optional<wand::ParamField<UINT>> const meshlet_count_param_idx,
+                                std::optional<wand::ParamField<UINT>> const meshlet_offset_param_idx,
+                                std::optional<wand::ParamField<UINT>> const base_vertex_param_idx,
+                                wand::CommandList& cmd) -> void {
   UINT constexpr max_dispatch_thread_group_count{65535};
   auto constexpr max_meshlet_count_per_dispatch{AS_THREAD_GROUP_SIZE * max_dispatch_thread_group_count};
 

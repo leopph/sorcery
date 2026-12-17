@@ -44,14 +44,16 @@ auto SsaoPass::ExtractFrame(FrameData& data, SsaoParams const& params) -> void {
   auto const samples_changed = current_sample_count_ != params.sample_count;
 
   if (samples_changed) {
-    if (!samples_buf_ || samples_buf_->GetDesc().size < params.sample_count * sizeof(Vector4)) {
+    if (!samples_buf_ || samples_buf_->GetRegion().size < params.sample_count * sizeof(Vector4)) {
       samples_buf_ = wand::CreateBufferWithView(*device_, wand::BufferDesc{
         .size = params.sample_count * sizeof(Vector4),
         .usage = wand::BufferUsage::kShaderResource | wand::BufferUsage::kCopyDestination
       }, wand::BufferViewDesc{
-        .offset = 0,
-        .size = params.sample_count * sizeof(Vector4),
-        .stride = sizeof(Vector4),
+        .region = {
+          .offset = 0,
+          .size = params.sample_count * sizeof(Vector4),
+          .stride = sizeof(Vector4)
+        },
         .usage = wand::BufferViewUsage::kShaderResource
       }, wand::CpuAccess::kNone);
     }
@@ -124,18 +126,18 @@ auto SsaoPass::Record(
   }
 
   cmd.SetPipelineState(*data.ssao_pso);
-  cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SsaoDrawParams, noise_tex_idx), *noise_tex_);
-  cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SsaoDrawParams, depth_tex_idx), *input.depth_sample_tex);
-  cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SsaoDrawParams, gbuffer1_tex_idx), *input.gbuffer1_tex);
-  cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SsaoDrawParams, samp_buf_idx), *data.samples_buf);
-  cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SsaoDrawParams, point_clamp_samp_idx), view_ctx.samp_point_clamp);
-  cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SsaoDrawParams, point_wrap_samp_idx), view_ctx.samp_point_wrap);
-  cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SsaoDrawParams, radius), std::bit_cast<UINT>(data.params.radius));
-  cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SsaoDrawParams, bias), std::bit_cast<UINT>(data.params.bias));
-  cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SsaoDrawParams, power), std::bit_cast<UINT>(data.params.power));
-  cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SsaoDrawParams, sample_count), data.params.sample_count);
-  cmd.SetConstantBuffer(PIPELINE_PARAM_INDEX(SsaoDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
-  cmd.SetConstantBuffer(PIPELINE_PARAM_INDEX(SsaoDrawParams, per_frame_cb_idx), *view_ctx.per_frame_cb);
+  cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, noise_tex_idx), *noise_tex_);
+  cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, depth_tex_idx), *input.depth_sample_tex);
+  cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, gbuffer1_tex_idx), *input.gbuffer1_tex);
+  cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, samp_buf_idx), *data.samples_buf);
+  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, point_clamp_samp_idx), view_ctx.samp_point_clamp);
+  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, point_wrap_samp_idx), view_ctx.samp_point_wrap);
+  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, radius), data.params.radius);
+  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, bias), data.params.bias);
+  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, power), data.params.power);
+  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, sample_count), data.params.sample_count);
+  cmd.SetConstantBuffer(WAND_PARAM(SsaoDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
+  cmd.SetConstantBuffer(WAND_PARAM(SsaoDrawParams, per_frame_cb_idx), *view_ctx.per_frame_cb);
   cmd.SetRenderTargets(std::span{
     std::array{static_cast<wand::Texture const*>(ssao_rt->GetColorTex().get())}.data(), 1
   }, nullptr);
@@ -153,9 +155,9 @@ auto SsaoPass::Record(
   }
 
   cmd.SetPipelineState(*data.blur_pso);
-  cmd.SetShaderResource(PIPELINE_PARAM_INDEX(SsaoBlurDrawParams, in_tex_idx),
+  cmd.SetShaderResource(WAND_PARAM(SsaoBlurDrawParams, in_tex_idx),
     *ssao_rt->GetColorTex());
-  cmd.SetPipelineParameter(PIPELINE_PARAM_INDEX(SsaoBlurDrawParams, point_clamp_samp_idx), view_ctx.samp_point_clamp);
+  cmd.SetPipelineParameter(WAND_PARAM(SsaoBlurDrawParams, point_clamp_samp_idx), view_ctx.samp_point_clamp);
   cmd.SetRenderTargets(std::span{
     std::array{static_cast<wand::Texture const*>(ssao_blur_rt->GetColorTex().get())}.data(), 1
   }, nullptr);

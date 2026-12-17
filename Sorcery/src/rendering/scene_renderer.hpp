@@ -634,10 +634,10 @@ private:
   static
   auto DrawSubmesh(
     SubmeshData const& submesh,
-    std::optional<UINT> meshlet_count_param_idx,
-    std::optional<UINT> meshlet_offset_param_idx,
-    std::optional<UINT> base_vertex_param_idx,
-    wand::CommandList const& cmd
+    std::optional<wand::ParamField<UINT>> meshlet_count_param_idx,
+    std::optional<wand::ParamField<UINT>> meshlet_offset_param_idx,
+    std::optional<wand::ParamField<UINT>> base_vertex_param_idx,
+    wand::CommandList& cmd
   ) -> void;
 
   static
@@ -645,10 +645,10 @@ private:
     UINT submesh_meshlet_count,
     UINT submesh_meshlet_offset,
     UINT submesh_base_vertex,
-    std::optional<UINT> meshlet_count_param_idx,
-    std::optional<UINT> meshlet_offset_param_idx,
-    std::optional<UINT> base_vertex_param_idx,
-    wand::CommandList const& cmd
+    std::optional<wand::ParamField<UINT>> meshlet_count_param_idx,
+    std::optional<wand::ParamField<UINT>> meshlet_offset_param_idx,
+    std::optional<wand::ParamField<UINT>> base_vertex_param_idx,
+    wand::CommandList& cmd
   ) -> void;
 
   static auto constexpr imprecise_color_buffer_format_{DXGI_FORMAT_R11G11B10_FLOAT};

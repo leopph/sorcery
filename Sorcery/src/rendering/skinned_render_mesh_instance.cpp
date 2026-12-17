@@ -22,9 +22,11 @@ auto SkinnedRenderMeshInstance::Init(wand::GraphicsDevice& device, std::uint64_t
           .usage = BufferUsage::kShaderResource | BufferUsage::kUnorderedAccess |
                    BufferUsage::kCopyDestination
         }, BufferViewDesc{
-          .offset = 0,
-          .size = vtx_count * sizeof(Vector4),
-          .stride = sizeof(Vector4),
+          .region = {
+            .offset = 0,
+            .size = vtx_count * sizeof(Vector4),
+            .stride = sizeof(Vector4)
+          },
           .usage = BufferViewUsage::kShaderResource | BufferViewUsage::kUnorderedAccess
         }, wand::CpuAccess::kNone);
 
@@ -34,9 +36,11 @@ auto SkinnedRenderMeshInstance::Init(wand::GraphicsDevice& device, std::uint64_t
           .usage = BufferUsage::kShaderResource | BufferUsage::kUnorderedAccess |
                    BufferUsage::kCopyDestination
         }, BufferViewDesc{
-          .offset = 0,
-          .size = vtx_count * sizeof(Vector4),
-          .stride = sizeof(Vector4),
+          .region = {
+            .offset = 0,
+            .size = vtx_count * sizeof(Vector4),
+            .stride = sizeof(Vector4)
+          },
           .usage = BufferViewUsage::kShaderResource | BufferViewUsage::kUnorderedAccess
         }, wand::CpuAccess::kNone);
 
@@ -46,9 +50,11 @@ auto SkinnedRenderMeshInstance::Init(wand::GraphicsDevice& device, std::uint64_t
           .usage = BufferUsage::kShaderResource | BufferUsage::kUnorderedAccess |
                    BufferUsage::kCopyDestination
         }, BufferViewDesc{
-          .offset = 0,
-          .size = vtx_count * sizeof(Vector4),
-          .stride = sizeof(Vector4),
+          .region = {
+            .offset = 0,
+            .size = vtx_count * sizeof(Vector4),
+            .stride = sizeof(Vector4)
+          },
           .usage = BufferViewUsage::kShaderResource | BufferViewUsage::kUnorderedAccess
         }, wand::CpuAccess::kNone);
     } else {
@@ -63,9 +69,11 @@ auto SkinnedRenderMeshInstance::Init(wand::GraphicsDevice& device, std::uint64_t
           .size = bone_count * sizeof(Matrix4),
           .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
         }, BufferViewDesc{
-          .offset = 0,
-          .size = bone_count * sizeof(Matrix4),
-          .stride = sizeof(Matrix4),
+          .region = {
+            .offset = 0,
+            .size = bone_count * sizeof(Matrix4),
+            .stride = sizeof(Matrix4)
+          },
           .usage = BufferViewUsage::kShaderResource
         }, wand::CpuAccess::kNone);
     } else {
