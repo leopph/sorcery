@@ -1,14 +1,18 @@
 #pragma once
 
-#include <cstddef>
-#include <optional>
+#include <span>
+#include <vector>
 
 #include <sorcery/scene/MeshComponentBase.hpp>
 
 
 namespace sorcery {
+class TransformComponent;
+
+
 class SkinnedMeshComponent final : public MeshComponentBase {
   RTTR_ENABLE(MeshComponentBase)
+  RTTR_REGISTRATION_FRIEND
 
 public:
   SORCERYAPI
@@ -22,39 +26,15 @@ public:
   SORCERYAPI
   auto OnBeforeExitingWorld(World& world) -> void override;
 
-  SORCERYAPI
-  auto SetMesh(AssetRef<Mesh> mesh) noexcept -> void override;
-
-  SORCERYAPI
-  auto Start() -> void override;
-  SORCERYAPI
-  auto Update() -> void override;
-
-  SORCERYAPI SkinnedMeshComponent();
-
   [[nodiscard]] SORCERYAPI
-  auto GetCurrentAnimationIndex() const -> std::optional<std::size_t>;
-
+  auto GetBoneTransforms() const -> std::span<ObjectPtr<TransformComponent> const>;
   SORCERYAPI
-  auto SetCurrentAnimationIndex(std::optional<size_t> idx) -> void;
-
-  SORCERYAPI
-  auto Play() -> void;
-  SORCERYAPI
-  auto Stop() -> void;
-  [[nodiscard]]
-  SORCERYAPI
-  auto IsPlaying() const -> bool;
-
-  [[nodiscard]] SORCERYAPI
-  auto GetCurrentAnimation() const -> std::optional<Animation>;
-  [[nodiscard]] SORCERYAPI
-  auto GetCurrentAnimationTime() const noexcept -> float;
+  auto SetBoneTransforms(std::span<ObjectPtr<TransformComponent> const> transforms) -> void;
 
 private:
-  std::optional<std::size_t> cur_animation_idx_;
-  float cur_animation_time_ticks_{0};
-  float cur_anim_delta_time_{0};
-  bool is_playing_{false};
+  auto GetBoneTransformsRefl() const -> std::vector<ObjectPtr<TransformComponent>> const&;
+  auto SetBoneTransformsRefl(std::vector<ObjectPtr<TransformComponent>> const& transforms) -> void;
+
+  std::vector<ObjectPtr<TransformComponent>> bone_transforms_;
 };
 }

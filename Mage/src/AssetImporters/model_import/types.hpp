@@ -34,21 +34,30 @@ struct CollectedMaterials {
 };
 
 
+using NodeIndex = std::size_t;
+
+
+struct SourceBone {
+  Matrix4 inv_bind_mtx;
+  std::string node_name;
+};
+
+
+struct SourceSkin {
+  std::vector<Vector4> weights;
+  std::vector<Vector4U> indices;
+  std::vector<SourceBone> bones;
+};
+
+
 struct SourceMesh {
   std::vector<Vector3> positions;
   std::vector<Vector3> normals;
   std::vector<Vector2> uvs;
   std::vector<Vector3> tangents;
   std::vector<unsigned> indices;
-  std::vector<Vector4> bone_weights;
-  std::vector<Vector<std::uint32_t, 4>> bone_indices;
+  std::optional<SourceSkin> skin;
   unsigned mtl_idx{};
-};
-
-
-struct SourceBone {
-  Matrix4 offset_matrix;
-  std::string node_name;
 };
 
 
@@ -64,7 +73,6 @@ struct SceneNode {
 using SceneNodeList = std::vector<SceneNode>;
 
 using MeshIndex = std::size_t;
-using NodeIndex = std::size_t;
 
 using MeshGroupIndex = std::size_t;
 using GroupsByNode = std::vector<std::vector<MeshGroupIndex>>;
@@ -77,6 +85,7 @@ using MaterialSlotsByMesh = std::vector<std::vector<SceneMaterialIndex>>;
 struct HierarchyLayout {
   SceneNodeList nodes;
   GroupsByNode groups_by_node;
+  std::unordered_map<std::string, NodeIndex> node_by_bone;
 };
 
 

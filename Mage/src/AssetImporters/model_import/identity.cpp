@@ -175,13 +175,17 @@ auto MakeMeshGroupLabels(
   }
 
   auto labels = SubassetLabels{};
+  auto unreferenced_count = 0uz;
 
   for (auto const& anchor_node_opt : anchor_node_by_group) {
     if (!anchor_node_opt) {
-      // Every unreferenced mesh is grouped into a single group,
-      // so at most one group is unreferenced. This is for that case.
-      labels.keys.emplace_back("mesh:unreferenced");
-      labels.names.emplace_back(std::format("{} ({})", stem, "unreferenced"));
+      auto const cur_count = unreferenced_count++;
+      labels.keys.emplace_back(cur_count == 0
+                                 ? std::string{"mesh:unreferenced"}
+                                 : std::format("mesh:unreferenced:{}", cur_count));
+      labels.names.emplace_back(cur_count == 0
+                                  ? std::format("{} (unreferenced)", stem)
+                                  : std::format("{} (unreferenced {})", stem, cur_count));
       continue;
     }
 

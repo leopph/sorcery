@@ -97,7 +97,7 @@ public:
   auto operator=(SceneRenderer&&) -> void = delete;
 
   SORCERYAPI auto ExtractFrame(RenderFrame& frame, RenderWorld const& render_world,
-                              std::span<View const> views) -> void;
+                               std::span<View const> views) -> void;
   SORCERYAPI auto PrepareFrame(RenderFrame& frame) -> void;
   SORCERYAPI auto RecordFrame(RenderFrame& frame) -> void;
 
@@ -240,29 +240,9 @@ private:
   };
 
 
-  struct NodeAnimationData {
-    unsigned pos_key_begin_local_idx;
-    unsigned pos_key_count;
-
-    unsigned rot_key_begin_local_idx;
-    unsigned rot_key_count;
-
-    unsigned scaling_key_begin_local_idx;
-    unsigned scaling_key_count;
-
-    unsigned node_idx; // Original index, needs to be offset with the absolute position in the array
-  };
-
-
-  struct SkeletonNodeData {
-    Matrix4 transform;
-    std::optional<unsigned> parent_idx; // Original index, needs to be offset with the absolute position in the array
-  };
-
-
   struct BoneData {
-    Matrix4 offset_mtx;
-    unsigned skeleton_node_idx; // Original index, needs to be offset with the absolute position in the array
+    Matrix4 inverse_bind_mtx;
+    Matrix4 current_transform_mtx;
   };
 
 
@@ -277,16 +257,10 @@ private:
     unsigned bone_matrix_buf_local_idx;
     unsigned prev_frame_vertex_buf_local_idx;
 
-    float cur_animation_time;
-    float anim_duration;
-
-    unsigned node_anim_begin_local_idx;
-    unsigned node_anim_count;
-    unsigned skeleton_begin_local_idx;
-    unsigned skeleton_size;
     unsigned bone_begin_local_idx;
     unsigned bone_count;
-    bool playing;
+
+    Matrix4 world_to_local_mtx;
   };
 
 
@@ -310,11 +284,6 @@ private:
     std::vector<CameraData> cam_data;
     std::vector<std::shared_ptr<RenderTarget>> render_targets;
 
-    std::vector<AnimPositionKey> anim_pos_keys;
-    std::vector<AnimRotationKey> anim_rot_keys;
-    std::vector<AnimScalingKey> anim_scaling_keys;
-    std::vector<NodeAnimationData> node_anim_data;
-    std::vector<SkeletonNodeData> skeleton_node_data;
     std::vector<BoneData> bone_data;
     std::vector<SkinnedMeshData> skinning_data;
 
@@ -682,25 +651,25 @@ private:
     wand::CommandList const& cmd
   ) -> void;
 
-  static DXGI_FORMAT constexpr imprecise_color_buffer_format_{DXGI_FORMAT_R11G11B10_FLOAT};
-  static DXGI_FORMAT constexpr precise_color_buffer_format_{DXGI_FORMAT_R16G16B16A16_FLOAT};
-  static DXGI_FORMAT constexpr depth_format_{DXGI_FORMAT_D32_FLOAT};
-  static DXGI_FORMAT constexpr render_target_format_{DXGI_FORMAT_R8G8B8A8_UNORM};
-  static DXGI_FORMAT constexpr normal_buffer_format_{DXGI_FORMAT_R8G8B8A8_SNORM};
-  static DXGI_FORMAT constexpr gbuffer0_format_{DXGI_FORMAT_R8G8B8A8_UNORM};
-  static DXGI_FORMAT constexpr gbuffer1_format_{DXGI_FORMAT_R16G16_FLOAT};
-  static DXGI_FORMAT constexpr gbuffer2_format_{DXGI_FORMAT_R8G8_UNORM};
-  static DXGI_FORMAT constexpr gbuffer3_format_{DXGI_FORMAT_R11G11B10_FLOAT};
-  static DXGI_FORMAT constexpr velocity_format_{DXGI_FORMAT_R16G16_FLOAT};
-  static DXGI_FORMAT constexpr irradiance_map_format_{DXGI_FORMAT_R16G16B16A16_FLOAT};
-  static DXGI_FORMAT constexpr prefiltered_env_map_format_{DXGI_FORMAT_R16G16B16A16_FLOAT};
-  static DXGI_FORMAT constexpr brdf_integration_map_format_{DXGI_FORMAT_R16G16_FLOAT};
-  static DXGI_FORMAT constexpr kTaaHistoryFormat{DXGI_FORMAT_R16G16B16A16_FLOAT};
+  static auto constexpr imprecise_color_buffer_format_{DXGI_FORMAT_R11G11B10_FLOAT};
+  static auto constexpr precise_color_buffer_format_{DXGI_FORMAT_R16G16B16A16_FLOAT};
+  static auto constexpr depth_format_{DXGI_FORMAT_D32_FLOAT};
+  static auto constexpr render_target_format_{DXGI_FORMAT_R8G8B8A8_UNORM};
+  static auto constexpr normal_buffer_format_{DXGI_FORMAT_R8G8B8A8_SNORM};
+  static auto constexpr gbuffer0_format_{DXGI_FORMAT_R8G8B8A8_UNORM};
+  static auto constexpr gbuffer1_format_{DXGI_FORMAT_R16G16_FLOAT};
+  static auto constexpr gbuffer2_format_{DXGI_FORMAT_R8G8_UNORM};
+  static auto constexpr gbuffer3_format_{DXGI_FORMAT_R11G11B10_FLOAT};
+  static auto constexpr velocity_format_{DXGI_FORMAT_R16G16_FLOAT};
+  static auto constexpr irradiance_map_format_{DXGI_FORMAT_R16G16B16A16_FLOAT};
+  static auto constexpr prefiltered_env_map_format_{DXGI_FORMAT_R16G16B16A16_FLOAT};
+  static auto constexpr brdf_integration_map_format_{DXGI_FORMAT_R16G16_FLOAT};
+  static auto constexpr kTaaHistoryFormat{DXGI_FORMAT_R16G16B16A16_FLOAT};
   static constexpr unsigned taa_subpixel_sample_count_{8};
   static constexpr UINT irradiance_map_size_{64};
   static constexpr UINT prefiltered_env_map_size_{1024};
   static constexpr UINT brdf_integration_map_size_{128};
-  static constexpr unsigned frame_packet_invalid_idx{~0u};
+  static constexpr auto frame_packet_invalid_idx{~0u};
   static constexpr std::uint64_t kEnvironmentLightingMaxUnusedFrames{10};
   static_assert(kEnvironmentLightingMaxUnusedFrames >= kFramesInFlight && "Environment lighting lifetime too short!");
   static constexpr std::uint64_t kViewHistoryMaxUnusedFrames{10};

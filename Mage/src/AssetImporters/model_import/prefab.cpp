@@ -9,6 +9,7 @@
 #include "sorcery/assets/Mesh.hpp"
 #include "sorcery/scene/animator_component.hpp"
 #include "sorcery/scene/Entity.hpp"
+#include "sorcery/scene/SkinnedMeshComponent.hpp"
 #include "sorcery/scene/StaticMeshComponent.hpp"
 
 
@@ -59,8 +60,6 @@ auto CreateHierarchyPrefab(std::string_view const name, std::span<MeshData const
       .cull_data = {},
       .material_slots = mesh_groups[group_idx].material_slots,
       .submeshes = {},
-      .animations = {},
-      .skeleton = {},
       .bones = {},
       .bounds = {},
       .idx32 = {}
@@ -83,9 +82,12 @@ auto CreateHierarchyPrefab(std::string_view const name, std::span<MeshData const
   // Create the entity hierarchy
 
   std::vector<std::unique_ptr<Entity>> entities(hierarchy.nodes.size());
+  for (auto i = 0uz; i < hierarchy.nodes.size(); ++i) {
+    entities[i] = std::make_unique<Entity>();
+  }
 
-  for (auto const [node_idx, node] : std::views::enumerate(hierarchy.nodes)) {
-    auto entity = std::make_unique<Entity>();
+  for (auto const [node_idx, zipped] : std::views::enumerate(std::views::zip(hierarchy.nodes, entities))) {
+    auto& [node, entity] = zipped;
 
     entity->SetName(node.name);
 
@@ -104,12 +106,32 @@ auto CreateHierarchyPrefab(std::string_view const name, std::span<MeshData const
     }
 
     for (auto const& group_idx : hierarchy.groups_by_node[node_idx]) {
-      auto mesh_component{std::make_unique<StaticMeshComponent>()};
+      auto const& mesh_group = mesh_groups[group_idx];
+
+      auto mesh_component = std::unique_ptr<MeshComponentBase>{};
+
+      if (!mesh_group.bones.empty()) {
+        std::vector<ObjectPtr<TransformComponent>> bone_transforms;
+
+        for (auto const& bone : mesh_group.bones) {
+          if (auto const it = hierarchy.node_by_bone.find(bone.name); it != hierarchy.node_by_bone.end()) {
+            bone_transforms.emplace_back(MakeObserver(&entities[it->second]->GetTransform()));
+          } else {
+            bone_transforms.emplace_back(nullptr);
+          }
+        }
+
+        auto skinned_mesh_component = std::make_unique<SkinnedMeshComponent>();
+        skinned_mesh_component->SetBoneTransforms(bone_transforms);
+        mesh_component = std::move(skinned_mesh_component);
+      } else {
+        mesh_component = std::make_unique<StaticMeshComponent>();
+      }
 
       mesh_component->SetMesh(MakeAssetRef(MakeObserver(dummy_meshes[group_idx].get())));
 
       if (!dummy_materials.empty()) {
-        for (auto i = 0uz; i < mesh_groups[group_idx].material_slots.size(); ++i) {
+        for (auto i = 0uz; i < mesh_group.material_slots.size(); ++i) {
           mesh_component->SetMaterial(static_cast<int>(i),
             MakeAssetRef(MakeObserver(dummy_materials.at(mtl_slots_by_mesh.at(group_idx).at(i)).get())));
         }
@@ -117,8 +139,6 @@ auto CreateHierarchyPrefab(std::string_view const name, std::span<MeshData const
 
       entity->AddComponent(std::move(mesh_component));
     }
-
-    entities[node_idx] = std::move(entity);
   }
 
   // Lives in this scope so that serialization at the end of the function can read it.

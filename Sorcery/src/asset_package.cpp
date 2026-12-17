@@ -261,7 +261,7 @@ auto GetCurrentPayloadVersion(AssetPackagePayloadKind const payload_kind) -> std
   switch (payload_kind) {
     case AssetPackagePayloadKind::kInvalid: [[fallthrough]];
     case AssetPackagePayloadKind::kTexture: return 1;
-    case AssetPackagePayloadKind::kMesh: return 2;
+    case AssetPackagePayloadKind::kMesh: return 3;
     case AssetPackagePayloadKind::kMaterial: [[fallthrough]];
     case AssetPackagePayloadKind::kPrefab: [[fallthrough]];
     case AssetPackagePayloadKind::kAnimationClip: return 1;

@@ -454,73 +454,61 @@ auto AssetManager::LoadTexture(std::span<std::byte const> const bytes) -> std::u
 
 
 auto AssetManager::LoadMesh(std::span<std::byte const> const bytes) -> std::unique_ptr<Asset> {
-  auto cur_bytes{as_bytes(std::span{bytes})};
+  auto cur_bytes = as_bytes(std::span{bytes});
+
+  auto const read = [&] [[nodiscard]] (auto& out) -> bool {
+    if (!DeserializeFromBinary(cur_bytes, out)) {
+      return false;
+    }
+
+    cur_bytes = cur_bytes.subspan(GetSerializedSize(out));
+    return true;
+  };
 
   // Element counts
 
   std::uint64_t vert_count;
 
-  if (!DeserializeFromBinary(cur_bytes, vert_count)) {
+  if (!read(vert_count)) {
     return nullptr;
   }
 
-  cur_bytes = cur_bytes.subspan(sizeof vert_count);
   std::uint64_t meshlet_count;
 
-  if (!DeserializeFromBinary(cur_bytes, meshlet_count)) {
+  if (!read(meshlet_count)) {
     return nullptr;
   }
 
-  cur_bytes = cur_bytes.subspan(sizeof meshlet_count);
   std::uint64_t vtx_idx_count;
 
-  if (!DeserializeFromBinary(cur_bytes, vtx_idx_count)) {
+  if (!read(vtx_idx_count)) {
     return nullptr;
   }
 
-  cur_bytes = cur_bytes.subspan(sizeof vtx_idx_count);
   std::uint64_t prim_idx_count;
 
-  if (!DeserializeFromBinary(cur_bytes, prim_idx_count)) {
+  if (!read(prim_idx_count)) {
     return nullptr;
   }
 
-  cur_bytes = cur_bytes.subspan(sizeof prim_idx_count);
   std::uint64_t material_slot_count;
 
-  if (!DeserializeFromBinary(cur_bytes, material_slot_count)) {
+  if (!read(material_slot_count)) {
     return nullptr;
   }
 
-  cur_bytes = cur_bytes.subspan(sizeof material_slot_count);
   std::uint64_t submesh_count;
 
-  if (!DeserializeFromBinary(cur_bytes, submesh_count)) {
+  if (!read(submesh_count)) {
     return nullptr;
   }
 
-  cur_bytes = cur_bytes.subspan(sizeof submesh_count);
-  std::uint64_t anim_count;
-
-  if (!DeserializeFromBinary(cur_bytes, anim_count)) {
-    return nullptr;
-  }
-
-  cur_bytes = cur_bytes.subspan(sizeof anim_count);
-  std::uint64_t skeleton_size;
-
-  if (!DeserializeFromBinary(cur_bytes, skeleton_size)) {
-    return nullptr;
-  }
-
-  cur_bytes = cur_bytes.subspan(sizeof skeleton_size);
   std::uint64_t bone_count;
 
-  if (!DeserializeFromBinary(cur_bytes, bone_count)) {
+  if (!read(bone_count)) {
     return nullptr;
   }
 
-  cur_bytes = cur_bytes.subspan(sizeof bone_count);
   MeshData mesh_data;
 
   // Geometry data
@@ -541,15 +529,6 @@ auto AssetManager::LoadMesh(std::span<std::byte const> const bytes) -> std::uniq
   std::memcpy(mesh_data.uvs.data(), cur_bytes.data(), vert_count * sizeof(Vector2));
   cur_bytes = cur_bytes.subspan(vert_count * sizeof(Vector2));
 
-  mesh_data.bone_weights.resize(vert_count);
-  std::memcpy(mesh_data.bone_weights.data(), cur_bytes.data(), vert_count * sizeof(Vector4));
-  cur_bytes = cur_bytes.subspan(vert_count * sizeof(Vector4));
-
-  mesh_data.bone_indices.resize(vert_count);
-  std::memcpy(mesh_data.bone_indices.data(), cur_bytes.data(),
-    vert_count * sizeof(Vector<std::uint32_t, 4>));
-  cur_bytes = cur_bytes.subspan(vert_count * sizeof(Vector<std::uint32_t, 4>));
-
   mesh_data.meshlets.resize(meshlet_count);
   std::memcpy(mesh_data.meshlets.data(), cur_bytes.data(), meshlet_count * sizeof(MeshletData));
   cur_bytes = cur_bytes.subspan(meshlet_count * sizeof(MeshletData));
@@ -566,6 +545,41 @@ auto AssetManager::LoadMesh(std::span<std::byte const> const bytes) -> std::uniq
   mesh_data.cull_data.resize(meshlet_count);
   std::memcpy(mesh_data.cull_data.data(), cur_bytes.data(), meshlet_count * sizeof(MeshletCullData));
   cur_bytes = cur_bytes.subspan(meshlet_count * sizeof(MeshletCullData));
+
+  if (bone_count > 0) {
+    mesh_data.bone_weights.resize(vert_count);
+    std::memcpy(mesh_data.bone_weights.data(), cur_bytes.data(), vert_count * sizeof(Vector4));
+    cur_bytes = cur_bytes.subspan(vert_count * sizeof(Vector4));
+
+    mesh_data.bone_indices.resize(vert_count);
+    std::memcpy(mesh_data.bone_indices.data(), cur_bytes.data(),
+      vert_count * sizeof(Vector<std::uint32_t, 4>));
+    cur_bytes = cur_bytes.subspan(vert_count * sizeof(Vector<std::uint32_t, 4>));
+  }
+
+  // Bones
+
+  mesh_data.bones.reserve(bone_count);
+
+  for (auto i = 0uz; i < bone_count; ++i) {
+    auto bone_name = std::string{};
+
+    if (!read(bone_name)) {
+      return nullptr;
+    }
+
+    auto inverse_bind_mtx = Matrix4{};
+
+    for (auto j = 0uz; j < 4; ++j) {
+      for (auto k = 0uz; k < 4; ++k) {
+        if (!read(inverse_bind_mtx[j][k])) {
+          return nullptr;
+        }
+      }
+    }
+
+    mesh_data.bones.emplace_back(std::move(bone_name), inverse_bind_mtx);
+  }
 
   // Material slots
 
@@ -623,122 +637,6 @@ auto AssetManager::LoadMesh(std::span<std::byte const> const bytes) -> std::uniq
       cur_bytes = cur_bytes.subspan(sizeof(float));
     }
   }
-
-  // Animations
-
-  mesh_data.animations.resize(anim_count);
-
-  for (auto i{0ull}; i < anim_count; i++) {
-    if (!DeserializeFromBinary(cur_bytes, mesh_data.animations[i].name)) {
-      return nullptr;
-    }
-
-    cur_bytes = cur_bytes.subspan(mesh_data.animations[i].name.size() + 8);
-
-    if (!DeserializeFromBinary(cur_bytes, mesh_data.animations[i].duration)) {
-      return nullptr;
-    }
-
-    cur_bytes = cur_bytes.subspan(sizeof(float));
-
-    if (!DeserializeFromBinary(cur_bytes, mesh_data.animations[i].ticks_per_second)) {
-      return nullptr;
-    }
-
-    cur_bytes = cur_bytes.subspan(sizeof(float));
-    std::uint64_t node_anim_count;
-
-    if (!DeserializeFromBinary(cur_bytes, node_anim_count)) {
-      return nullptr;
-    }
-
-    cur_bytes = cur_bytes.subspan(sizeof node_anim_count);
-    mesh_data.animations[i].node_anims.resize(node_anim_count);
-
-    for (auto j{0ull}; j < node_anim_count; j++) {
-      if (!DeserializeFromBinary(cur_bytes, mesh_data.animations[i].node_anims[j].node_idx)) {
-        return nullptr;
-      }
-
-      cur_bytes = cur_bytes.subspan(sizeof(std::uint32_t));
-      std::uint64_t pos_key_count;
-
-      if (!DeserializeFromBinary(cur_bytes, pos_key_count)) {
-        return nullptr;
-      }
-
-      cur_bytes = cur_bytes.subspan(sizeof pos_key_count);
-      std::uint64_t rot_key_count;
-
-      if (!DeserializeFromBinary(cur_bytes, rot_key_count)) {
-        return nullptr;
-      }
-
-      cur_bytes = cur_bytes.subspan(sizeof rot_key_count);
-      std::uint64_t scale_key_count;
-
-      if (!DeserializeFromBinary(cur_bytes, scale_key_count)) {
-        return nullptr;
-      }
-
-      cur_bytes = cur_bytes.subspan(sizeof scale_key_count);
-
-      mesh_data.animations[i].node_anims[j].position_keys.resize(pos_key_count);
-      std::memcpy(mesh_data.animations[i].node_anims[j].position_keys.data(), cur_bytes.data(),
-        pos_key_count * sizeof(AnimPositionKey));
-      cur_bytes = cur_bytes.subspan(pos_key_count * sizeof(AnimPositionKey));
-
-
-      mesh_data.animations[i].node_anims[j].rotation_keys.resize(rot_key_count);
-      std::memcpy(mesh_data.animations[i].node_anims[j].rotation_keys.data(), cur_bytes.data(),
-        rot_key_count * sizeof(AnimRotationKey));
-      cur_bytes = cur_bytes.subspan(rot_key_count * sizeof(AnimRotationKey));
-
-      mesh_data.animations[i].node_anims[j].scaling_keys.resize(scale_key_count);
-      std::memcpy(mesh_data.animations[i].node_anims[j].scaling_keys.data(), cur_bytes.data(),
-        scale_key_count * sizeof(AnimScalingKey));
-      cur_bytes = cur_bytes.subspan(scale_key_count * sizeof(AnimScalingKey));
-    }
-  }
-
-  // Skeleton nodes
-
-  mesh_data.skeleton.resize(skeleton_size);
-
-  for (auto i{0ull}; i < skeleton_size; i++) {
-    if (!DeserializeFromBinary(cur_bytes, mesh_data.skeleton[i].name)) {
-      return nullptr;
-    }
-
-    cur_bytes = cur_bytes.subspan(mesh_data.skeleton[i].name.size() + 8);
-    bool has_parent;
-
-    if (!DeserializeFromBinary(cur_bytes, has_parent)) {
-      return nullptr;
-    }
-
-    cur_bytes = cur_bytes.subspan(sizeof has_parent);
-
-    if (has_parent) {
-      std::uint32_t parent_idx;
-
-      if (!DeserializeFromBinary(cur_bytes, parent_idx)) {
-        return nullptr;
-      }
-
-      mesh_data.skeleton[i].parent_idx = parent_idx;
-      cur_bytes = cur_bytes.subspan(sizeof std::uint32_t);
-    }
-
-    std::memcpy(mesh_data.skeleton[i].transform.GetData(), cur_bytes.data(), sizeof(Matrix4));
-    cur_bytes = cur_bytes.subspan(sizeof Matrix4);
-  }
-
-  // Bones
-
-  mesh_data.bones.resize(bone_count);
-  std::memcpy(mesh_data.bones.data(), cur_bytes.data(), bone_count * sizeof(Bone));
-  cur_bytes = cur_bytes.subspan(bone_count * sizeof(Bone));
 
   // Bounds
 

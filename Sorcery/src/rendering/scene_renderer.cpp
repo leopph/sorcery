@@ -341,11 +341,6 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
   packet.instance_materials.clear();
   packet.cam_data.clear();
   packet.render_targets.clear();
-  packet.anim_pos_keys.clear();
-  packet.anim_rot_keys.clear();
-  packet.anim_scaling_keys.clear();
-  packet.node_anim_data.clear();
-  packet.skeleton_node_data.clear();
   packet.bone_data.clear();
   packet.skinning_data.clear();
 
@@ -435,11 +430,10 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
     // Because we created a new batch for this comp, this will add a single instance to that batch.
     AddMeshComponentToPacket(*comp, geom_batch, inst_state.prev_frame_transform, frame.GetUploadArena(), cmd, packet);
 
-    inst_state.prev_frame_transform = comp->GetEntity()->GetTransform().GetLocalToWorldMatrix();
+    auto const inst_local_to_world = comp->GetEntity()->GetTransform().GetLocalToWorldMatrix();
+    inst_state.prev_frame_transform = inst_local_to_world;
 
-    auto const anim{comp->GetCurrentAnimation()};
-
-    if (!anim) {
+    if (!mesh->IsSkinned()) {
       continue;
     }
 
@@ -454,7 +448,7 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
     geom_batch.bounds = inf_aabb;
 
     packet.buffer_views.emplace_back(render_inst->GetSkinnedPositionBuffer(frame.GetIndex()));
-    auto const skinned_pos_buf_local_idx{static_cast<unsigned>(packet.buffer_views.size() - 1)};
+    auto const skinned_pos_buf_local_idx = static_cast<unsigned>(packet.buffer_views.size() - 1);
 
     auto const last_skinning_frame = render_inst->GetLastSkinningFrame();
     auto const prev_skinning_valid = last_skinning_frame && *last_skinning_frame + 1 == frame.GetNumber();
@@ -468,67 +462,56 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
     }
 
     packet.buffer_views.emplace_back(render_inst->GetSkinnedNormalBuffer(frame.GetIndex()));
-    auto const skinned_norm_buf_local_idx{static_cast<unsigned>(packet.buffer_views.size() - 1)};
+    auto const skinned_norm_buf_local_idx = static_cast<unsigned>(packet.buffer_views.size() - 1);
 
     packet.buffer_views.emplace_back(render_inst->GetSkinnedTangentBuffer(frame.GetIndex()));
-    auto const skinned_tan_buf_local_idx{static_cast<unsigned>(packet.buffer_views.size() - 1)};
+    auto const skinned_tan_buf_local_idx = static_cast<unsigned>(packet.buffer_views.size() - 1);
 
     packet.buffer_views.emplace_back(render_inst->GetBoneMatrixBuffer(frame.GetIndex()));
-    auto const bone_mtx_buf_local_idx{static_cast<unsigned>(packet.buffer_views.size() - 1)};
+    auto const bone_mtx_buf_local_idx = static_cast<unsigned>(packet.buffer_views.size() - 1);
 
     // Switch the original and skinned buffer indices so that the renderer can treat the skinned mesh as static after
     // the skinning is done
 
-    auto const orig_pos_buf_local_idx{geom_batch.pos_buf_local_idx};
-    auto const orig_norm_buf_local_idx{geom_batch.norm_buf_local_idx};
-    auto const orig_tan_buf_local_idx{geom_batch.tan_buf_local_idx};
+    auto const orig_pos_buf_local_idx = geom_batch.pos_buf_local_idx;
+    auto const orig_norm_buf_local_idx = geom_batch.norm_buf_local_idx;
+    auto const orig_tan_buf_local_idx = geom_batch.tan_buf_local_idx;
 
     geom_batch.pos_buf_local_idx = skinned_pos_buf_local_idx;
     geom_batch.norm_buf_local_idx = skinned_norm_buf_local_idx;
     geom_batch.tan_buf_local_idx = skinned_tan_buf_local_idx;
 
-    // Extract animation data
-
-    auto const node_anim_begin_local_idx{static_cast<unsigned>(packet.node_anim_data.size())};
-
-    for (auto const& [pos_keys, rot_keys, scaling_keys, node_idx] : anim->node_anims) {
-      auto const pos_key_begin_local_idx{static_cast<unsigned>(packet.anim_pos_keys.size())};
-      auto const rot_key_begin_local_idx{static_cast<unsigned>(packet.anim_rot_keys.size())};
-      auto const scaling_key_begin_local_idx{static_cast<unsigned>(packet.anim_scaling_keys.size())};
-
-      std::ranges::copy(pos_keys, std::back_inserter(packet.anim_pos_keys));
-      std::ranges::copy(rot_keys, std::back_inserter(packet.anim_rot_keys));
-      std::ranges::copy(scaling_keys, std::back_inserter(packet.anim_scaling_keys));
-
-      packet.node_anim_data.emplace_back(pos_key_begin_local_idx, static_cast<unsigned>(pos_keys.size()),
-        rot_key_begin_local_idx, static_cast<unsigned>(rot_keys.size()), scaling_key_begin_local_idx,
-        static_cast<unsigned>(scaling_keys.size()), node_idx);
-    }
-
-    // Extract skeleton data
-
-    auto const skeleton_begin_local_idx{static_cast<unsigned>(packet.skeleton_node_data.size())};
-    std::ranges::transform(mesh->GetSkeleton(), std::back_inserter(packet.skeleton_node_data),
-      [](SkeletonNode const& node) {
-        return SkeletonNodeData{node.transform, node.parent_idx};
-      });
-
     // Extract bone data
 
-    auto const bone_begin_local_idx{static_cast<unsigned>(packet.bone_data.size())};
-    std::ranges::transform(mesh->GetBones(), std::back_inserter(packet.bone_data),
-      [](Bone const& bone) {
-        return BoneData{bone.offset_mtx, bone.skeleton_node_idx};
-      });
+    auto const bones = mesh->GetBones();
+    auto const bone_transforms = comp->GetBoneTransforms();
+    auto const bone_count = clamp_cast<unsigned>(bones.size());
+    auto const bone_begin_local_idx = static_cast<unsigned>(packet.bone_data.size());
+
+    for (auto i = 0uz; i < bone_count; ++i) {
+      // If the bone is missing, we make inverse bind = identity, bone local to world = instance local to world, so that
+      // during skinning, the last two matrices cancel out and the bone has no effect on the vertex.
+
+      if (i >= bone_transforms.size()) {
+        packet.bone_data.emplace_back(Matrix4::Identity(), inst_local_to_world);
+        continue;
+      }
+
+      auto const bone_transform = bone_transforms[i].Get();
+
+      if (!bone_transform) {
+        packet.bone_data.emplace_back(Matrix4::Identity(), inst_local_to_world);
+        continue;
+      }
+
+      packet.bone_data.emplace_back(bones[i].inverse_bind_mtx, bone_transform->GetLocalToWorldMatrix());
+    }
 
     geom_batch.skinning_data_local_idx = static_cast<unsigned>(packet.skinning_data.size());
 
     packet.skinning_data.emplace_back(static_cast<unsigned>(geom_batch_local_idx),
       orig_pos_buf_local_idx, orig_norm_buf_local_idx, orig_tan_buf_local_idx, bone_mtx_buf_local_idx,
-      prev_skinned_pos_buf_local_idx, comp->GetCurrentAnimationTime(), anim->duration, node_anim_begin_local_idx,
-      static_cast<unsigned>(anim->node_anims.size()), skeleton_begin_local_idx,
-      static_cast<unsigned>(mesh->GetSkeleton().size()), bone_begin_local_idx,
-      static_cast<unsigned>(mesh->GetBones().size()), comp->IsPlaying());
+      prev_skinned_pos_buf_local_idx, bone_begin_local_idx, bone_count, inst_local_to_world.Inverse());
 
     // Now that we have extracted the skinned mesh data, we can mark the previous skinned vertices as valid for the next frame.
     render_inst->SetLastSkinningFrame(frame.GetNumber());
@@ -686,58 +669,15 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
   // Compute bone matrices for skinning and stage them for upload.
 
   for (auto& [geom_batch_local_idx, original_vertex_buf_local_idx, original_normal_buf_local_idx,
-         original_tangent_buf_local_idx, bone_matrix_buf_local_idx, prev_frame_vertex_buf_local_idx, cur_animation_time,
-         anim_duration, node_anim_begin_local_idx, node_anim_count, skeleton_begin_local_idx, skeleton_size,
-         bone_begin_local_idx, bone_count, playing] : frame_packet.skinning_data) {
-    if (!playing) {
-      continue;
-    }
-
-    // Compute local node transforms
-
-    for (auto i = 0u; i < node_anim_count; i++) {
-      auto const& [pos_key_begin_local_idx, pos_key_count, rot_key_begin_local_idx, rot_key_count,
-        scaling_key_begin_local_idx, scaling_key_count, node_idx] = frame_packet.node_anim_data[
-        node_anim_begin_local_idx + i];
-
-      auto const pos = SampleKeys(
-        std::span{frame_packet.anim_pos_keys}.subspan(pos_key_begin_local_idx, pos_key_count),
-        cur_animation_time, anim_duration, Vector3{}, [](auto const& lhs, auto const& rhs, auto const factor) {
-          return Lerp(lhs, rhs, factor);
-        });
-
-      auto const rot = SampleKeys(
-        std::span{frame_packet.anim_rot_keys}.subspan(rot_key_begin_local_idx, rot_key_count),
-        cur_animation_time, anim_duration, Quaternion{}, [](auto const& lhs, auto const& rhs, auto const factor) {
-          return Slerp(lhs, rhs, factor);
-        });
-
-      auto const scale = SampleKeys(
-        std::span{frame_packet.anim_scaling_keys}.subspan(scaling_key_begin_local_idx, scaling_key_count),
-        cur_animation_time, anim_duration, Vector3{1}, [](auto const& lhs, auto const& rhs, auto const factor) {
-          return Lerp(lhs, rhs, factor);
-        });
-
-      frame_packet.skeleton_node_data[skeleton_begin_local_idx + node_idx].transform =
-        Matrix4::Scale(scale) * static_cast<Matrix4>(rot) * Matrix4::Translate(pos);
-    }
-
-    // Accumulate node transforms
-
-    for (unsigned i{0}; i < skeleton_size; i++) {
-      if (auto& [transform, parent_idx]{frame_packet.skeleton_node_data[skeleton_begin_local_idx + i]}; parent_idx) {
-        transform = transform * frame_packet.skeleton_node_data[skeleton_begin_local_idx + *parent_idx].transform;
-      }
-    }
-
+         original_tangent_buf_local_idx, bone_matrix_buf_local_idx, prev_frame_vertex_buf_local_idx,
+         bone_begin_local_idx, bone_count, world_to_local_mtx] : frame_packet.skinning_data) {
     // Update bone matrices
 
     std::vector<Matrix4> bone_matrices(bone_count);
 
-    for (unsigned i{0}; i < bone_count; i++) {
-      bone_matrices[i] = frame_packet.bone_data[bone_begin_local_idx + i].offset_mtx * frame_packet.skeleton_node_data[
-                           skeleton_begin_local_idx + frame_packet.bone_data[bone_begin_local_idx + i].
-                           skeleton_node_idx].transform;
+    for (auto i = 0uz; i < bone_count; i++) {
+      auto const& bone_data = frame_packet.bone_data[bone_begin_local_idx + i];
+      bone_matrices[i] = bone_data.inverse_bind_mtx * bone_data.current_transform_mtx * world_to_local_mtx;
     }
 
     frame.GetUploadArena().UploadBuffer(cmd, frame_packet.buffer_views[bone_matrix_buf_local_idx], 0,
@@ -1036,23 +976,9 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
   }
 
   for (auto& [geom_batch_local_idx, original_vertex_buf_local_idx, original_normal_buf_local_idx,
-         original_tangent_buf_local_idx, bone_matrix_buf_local_idx, prev_frame_vertex_buf_local_idx, cur_animation_time,
-         anim_duration, node_anim_begin_local_idx, node_anim_count, skeleton_begin_local_idx, skeleton_size,
-         bone_begin_local_idx, bone_count, playing] : frame_packet.skinning_data) {
+         original_tangent_buf_local_idx, bone_matrix_buf_local_idx, prev_frame_vertex_buf_local_idx,
+         bone_begin_local_idx, bone_count, world_to_local_mtx] : frame_packet.skinning_data) {
     auto const& geom_batch = frame_packet.geom_batches[geom_batch_local_idx];
-
-    if (!playing) {
-      prepass_cmd.CopyBuffer(
-        *frame_packet.buffer_views[geom_batch.pos_buf_local_idx]->GetBuffer(),
-        *frame_packet.buffer_views[original_vertex_buf_local_idx]->GetBuffer());
-      prepass_cmd.CopyBuffer(
-        *frame_packet.buffer_views[geom_batch.norm_buf_local_idx]->GetBuffer(),
-        *frame_packet.buffer_views[original_normal_buf_local_idx]->GetBuffer());
-      prepass_cmd.CopyBuffer(
-        *frame_packet.buffer_views[geom_batch.tan_buf_local_idx]->GetBuffer(),
-        *frame_packet.buffer_views[original_tangent_buf_local_idx]->GetBuffer());
-      continue;
-    }
 
     prepass_cmd.SetShaderResource(PIPELINE_PARAM_INDEX(VertexSkinningDrawParams, vtx_buf_idx),
       *frame_packet.buffer_views[original_vertex_buf_local_idx]);

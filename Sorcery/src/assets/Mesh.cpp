@@ -71,6 +71,11 @@ auto Mesh::SetData(MeshData data, CpuResidencyPolicy const cpu_data_policy) -> v
     throw std::runtime_error{"Inconsistent skinning data sizes."};
   }
 
+  if (data.bone_weights.empty() != data.bone_indices.empty() ||
+      data.bone_indices.empty() != data.bones.empty()) {
+    throw std::runtime_error{"Inconsistent skinning data."};
+  }
+
   mesh_data_ = std::make_unique<MeshData>(std::move(data));
 
   mtl_slots_ = mesh_data_->material_slots;
@@ -81,8 +86,6 @@ auto Mesh::SetData(MeshData data, CpuResidencyPolicy const cpu_data_policy) -> v
     submeshes_.emplace_back(submesh);
   });
 
-  animations_ = mesh_data_->animations;
-  skeleton_ = mesh_data_->skeleton;
   bones_ = mesh_data_->bones;
 
   bounds_ = mesh_data_->bounds;
@@ -112,17 +115,7 @@ auto Mesh::GetSubmeshes() const noexcept -> std::span<Submesh const> {
 }
 
 
-auto Mesh::GetAnimations() const noexcept -> std::span<Animation const> {
-  return animations_;
-}
-
-
-auto Mesh::GetSkeleton() const noexcept -> std::span<SkeletonNode const> {
-  return skeleton_;
-}
-
-
-auto Mesh::GetBones() const noexcept -> std::span<Bone const> {
+auto Mesh::GetBones() const noexcept -> std::span<MeshBone const> {
   return bones_;
 }
 
@@ -149,6 +142,11 @@ auto Mesh::GetMeshletCount() const noexcept -> std::size_t {
 
 auto Mesh::Has32BitVertexIndices() const noexcept -> bool {
   return idx32_;
+}
+
+
+auto Mesh::IsSkinned() const noexcept -> bool {
+  return !bones_.empty();
 }
 
 

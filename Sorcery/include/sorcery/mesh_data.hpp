@@ -12,39 +12,6 @@
 
 
 namespace sorcery {
-// Skeleton nodes form a hierarchy in space and define transformations
-struct SkeletonNode {
-  std::string name;
-  Matrix4 transform;
-  std::optional<std::uint32_t> parent_idx;
-};
-
-
-// A bone is used for animations and references a skeleton node
-struct Bone {
-  Matrix4 offset_mtx;
-  std::uint32_t skeleton_node_idx;
-};
-
-
-// Node animations describe a transformation sequence for a specific skeleton node
-struct NodeAnimation {
-  std::vector<AnimPositionKey> position_keys;
-  std::vector<AnimRotationKey> rotation_keys;
-  std::vector<AnimScalingKey> scaling_keys;
-  std::uint32_t node_idx;
-};
-
-
-// An animation is a list of node animations
-struct Animation {
-  std::string name;
-  float duration;
-  float ticks_per_second;
-  std::vector<NodeAnimation> node_anims;
-};
-
-
 // A material slot is a named entry of a mesh
 // where material instances can be applied
 struct MaterialSlotInfo {
@@ -87,8 +54,14 @@ struct SubmeshData {
 };
 
 
-// A mesh is a list of submeshes, material slots, animations, and a skeleton.
-// Bones refer to the skeleton hierarchy, and animations operate on the nodes of the hierarchy.
+// A mesh bone refers to a transform by name and stores its corresponding precomputed inverse bind matrix.
+struct MeshBone {
+  std::string name;
+  Matrix4 inverse_bind_mtx;
+};
+
+
+// A mesh is a list of submeshes, material slots, and bones.
 struct MeshData {
   std::vector<Vector3> positions;
   std::vector<Vector3> normals;
@@ -102,9 +75,7 @@ struct MeshData {
   std::vector<MeshletCullData> cull_data;
   std::vector<MaterialSlotInfo> material_slots;
   std::vector<SubmeshData> submeshes;
-  std::vector<Animation> animations;
-  std::vector<SkeletonNode> skeleton;
-  std::vector<Bone> bones;
+  std::vector<MeshBone> bones;
   AABB bounds;
   bool idx32;
 };

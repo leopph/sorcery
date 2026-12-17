@@ -72,11 +72,7 @@ public:
   [[nodiscard]] SORCERYAPI
   auto GetSubmeshes() const noexcept -> std::span<Submesh const>;
   [[nodiscard]] SORCERYAPI
-  auto GetAnimations() const noexcept -> std::span<Animation const>;
-  [[nodiscard]] SORCERYAPI
-  auto GetSkeleton() const noexcept -> std::span<SkeletonNode const>;
-  [[nodiscard]] SORCERYAPI
-  auto GetBones() const noexcept -> std::span<Bone const>;
+  auto GetBones() const noexcept -> std::span<MeshBone const>;
 
   [[nodiscard]] SORCERYAPI
   auto GetBounds() const noexcept -> AABB const&;
@@ -89,6 +85,12 @@ public:
   [[nodiscard]] SORCERYAPI
   auto Has32BitVertexIndices() const noexcept -> bool;
 
+  // Returns whether the mesh has skinning data.
+  // If the functions returns true, it is guaranteed that GetBones() returns a non-empty span and that
+  // the mesh has bone weights and bone indices for each vertex.
+  [[nodiscard]] SORCERYAPI
+  auto IsSkinned() const noexcept -> bool;
+
   [[nodiscard]] SORCERYAPI
   auto GetRevision() const noexcept -> std::uint64_t;
 
@@ -97,9 +99,7 @@ private:
 
   std::vector<MaterialSlotInfo> mtl_slots_;
   std::vector<Submesh> submeshes_;
-  std::vector<Animation> animations_;
-  std::vector<SkeletonNode> skeleton_;
-  std::vector<Bone> bones_;
+  std::vector<MeshBone> bones_;
   AABB bounds_;
   std::size_t vertex_count_{0};
   std::size_t primitive_count_{0};
