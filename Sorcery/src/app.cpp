@@ -49,6 +49,18 @@ auto CreateGraphicsDevice(CommandLineArgs const& args) -> std::unique_ptr<wand::
     throw std::runtime_error{"Failed to create graphics device."};
   }
 
+  auto const& caps = (*device)->GetCapabilities();
+
+  if (!caps.SupportsMeshShaders()) {
+    throw std::runtime_error{"Failed to create graphics device: mesh shader tier 1 is not supported."};
+  }
+
+  if (!caps.vp_and_rt_array_index_from_any_shader) {
+    throw std::runtime_error{
+      "Failed to create graphics device: render target array index from mesh shaders is not supported."
+    };
+  }
+
   return std::move(*device);
 }
 }
