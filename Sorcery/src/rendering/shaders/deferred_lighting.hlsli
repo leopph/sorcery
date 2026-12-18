@@ -54,7 +54,7 @@ float4 PsMain(PsIn const ps_in) : SV_Target {
     TextureCube const irradiance_map = GetResource(g_params.irradiance_map_idx);
     SamplerState const bi_clamp_samp = GetSampler(g_params.bi_clamp_samp_idx);
 
-    float3 const irradiance = irradiance_map.Sample(bi_clamp_samp, norm_ws).rgb;
+    float3 const irradiance = per_frame_cb.skybox_intensity * irradiance_map.Sample(bi_clamp_samp, norm_ws).rgb;
     float3 const diffuse = irradiance * diffuse_albedo;
 
     TextureCube const prefiltered_env_map = GetResource(g_params.prefiltered_env_map_idx);
@@ -70,8 +70,9 @@ float4 PsMain(PsIn const ps_in) : SV_Target {
     float const n_dot_v = saturate(dot(norm_ws, dir_to_cam_ws));
     float3 const in_light_dir_ws = reflect(-dir_to_cam_ws, norm_ws);
 
-    float3 const prefiltered_color = prefiltered_env_map.SampleLevel(
-      tri_clamp_samp, in_light_dir_ws, roughness * (prefiltered_env_map_mip_count - 1)).rgb;
+    float3 const prefiltered_color = per_frame_cb.skybox_intensity * prefiltered_env_map.SampleLevel(
+                                       tri_clamp_samp, in_light_dir_ws,
+                                       roughness * (prefiltered_env_map_mip_count - 1)).rgb;
     float2 const env_brdf = brdf_lut.Sample(bi_clamp_samp, float2(n_dot_v, roughness));
 
     float3 const f0 = CalcF0(base_color, metallic);

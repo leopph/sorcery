@@ -56,6 +56,16 @@ auto EnvironmentComponentEditorDrawer::Draw(
     })) {
       obj.SetSkybox(MakeAssetRef(skybox.Get()));
     }
+
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted("Skybox Intensity");
+    ImGui::TableNextColumn();
+
+    if (auto intensity = obj.GetSkyboxIntensity(); ImGuiDisabled(!allow_edit, [&] {
+      return ImGui::SliderFloat("##skyboxIntensity", &intensity, 0, 10);
+    })) {
+      obj.SetSkyboxIntensity(intensity);
+    }
   } else {
     ImGui::TextColored(ImVec4{1, 1, 0, 1}, "%s", "Unknown sky mode.");
   }

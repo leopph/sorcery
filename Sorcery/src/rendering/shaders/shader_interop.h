@@ -143,9 +143,11 @@ struct ShaderLineGizmoVertexData {
 
 struct ShaderPerFrameConstants {
   float3 ambient_light_color;
+  float skybox_intensity;
   uint dir_shadow_cascade_count;
   BOOL visualize_dir_shadow_cascades;
   int shadow_filtering_mode;
+  float pad;
 };
 
 
@@ -294,6 +296,7 @@ struct SkyboxDrawParams {
   uint vertex_idx_buf_idx;
   uint prim_idx_buf_idx;
   uint meshlet_buf_idx;
+  uint per_frame_cb_idx;
   uint per_view_cb_idx;
   uint cubemap_idx;
   uint samp_idx;

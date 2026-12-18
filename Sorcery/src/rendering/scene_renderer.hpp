@@ -308,6 +308,7 @@ private:
     bool draw_prefiltered_env_map;
 
     Vector3 ambient_light;
+    float skybox_intensity;
 
     wand::SharedDeviceHandle<wand::PipelineState> shadow_pso;
     wand::SharedDeviceHandle<wand::PipelineState> gbuffer_velocity_pso;
@@ -583,6 +584,7 @@ private:
   auto SetPerFrameConstants(
     MappedConstantBuffer<ShaderPerFrameConstants>& cb,
     Vector3 const& ambient_light,
+    float skybox_intensity,
     ShadowParams const& shadow_params
   ) -> void;
 

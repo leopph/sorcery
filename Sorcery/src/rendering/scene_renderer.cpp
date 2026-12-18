@@ -610,6 +610,8 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
     }
 
     if (env_comp->GetSkyMode() == SkyMode::kSkybox) {
+      packet.skybox_intensity = env_comp->GetSkyboxIntensity();
+
       if (auto const cubemap{env_comp->GetSkybox().Observe()}) {
         packet.skybox_cubemap = tex_resolver_->Resolve(*cubemap, frame.GetUploadArena(), cmd);
 
@@ -1112,7 +1114,8 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
   frame.EnqueueCommandList(prepass_cmd);
 
   auto& per_frame_cb{per_frame_cbs_[frame_idx]};
-  SetPerFrameConstants(per_frame_cb, frame_packet.ambient_light, frame_packet.shadow_params);
+  SetPerFrameConstants(per_frame_cb, frame_packet.ambient_light, frame_packet.skybox_intensity,
+    frame_packet.shadow_params);
 
   for (auto const& [cam_idx, prepared_cam] : std::views::enumerate(prepared_data_.cam_data)) {
     auto const& extracted_cam = frame_packet.cam_data[prepared_cam.extracted_data_idx];
@@ -1493,18 +1496,18 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
       auto const& cube_geom = frame_packet.geom_batches[frame_packet.cube_geom_local_idx];
 
-      cam_cmd.SetShaderResource(WAND_PARAM(SkyboxDrawParams, pos_buf_idx),
-        *frame_packet.buffer_views[cube_geom.pos_buf_local_idx]);
-      cam_cmd.SetConstantBuffer(WAND_PARAM(SkyboxDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
-      cam_cmd.SetShaderResource(WAND_PARAM(SkyboxDrawParams, cubemap_idx),
-        *frame_packet.skybox_cubemap);
-      cam_cmd.SetPipelineParameter(WAND_PARAM(SkyboxDrawParams, samp_idx), samp_af16_clamp_.Get());
-      cam_cmd.SetShaderResource(WAND_PARAM(SkyboxDrawParams, vertex_idx_buf_idx),
-        *frame_packet.buffer_views[cube_geom.vtx_idx_buf_local_idx]);
-      cam_cmd.SetShaderResource(WAND_PARAM(SkyboxDrawParams, prim_idx_buf_idx),
-        *frame_packet.buffer_views[cube_geom.prim_idx_buf_local_idx]);
-      cam_cmd.SetShaderResource(WAND_PARAM(SkyboxDrawParams, meshlet_buf_idx),
-        *frame_packet.buffer_views[cube_geom.meshlet_buf_local_idx]);
+      cam_cmd.SetPipelineParameter(wand::ParamField<SkyboxDrawParams>{}, SkyboxDrawParams{
+        .pos_buf_idx = cam_cmd.ReferenceShaderResource(*frame_packet.buffer_views[cube_geom.pos_buf_local_idx]),
+        .vertex_idx_buf_idx = cam_cmd.ReferenceShaderResource(
+          *frame_packet.buffer_views[cube_geom.vtx_idx_buf_local_idx]),
+        .prim_idx_buf_idx = cam_cmd.ReferenceShaderResource(
+          *frame_packet.buffer_views[cube_geom.prim_idx_buf_local_idx]),
+        .meshlet_buf_idx = cam_cmd.ReferenceShaderResource(*frame_packet.buffer_views[cube_geom.meshlet_buf_local_idx]),
+        .per_frame_cb_idx = cam_cmd.ReferenceConstantBuffer(*view_ctx.per_frame_cb),
+        .per_view_cb_idx = cam_cmd.ReferenceConstantBuffer(*view_ctx.per_view_cb),
+        .cubemap_idx = cam_cmd.ReferenceShaderResource(*frame_packet.skybox_cubemap),
+        .samp_idx = samp_af16_clamp_.Get()
+      });
 
       DrawSubmesh(1, 0, 0, {}, {}, {}, cam_cmd);
     }
@@ -2721,9 +2724,11 @@ auto SceneRenderer::RecordPositionalShadows(
 
 
 auto SceneRenderer::SetPerFrameConstants(MappedConstantBuffer<ShaderPerFrameConstants>& cb,
-                                         Vector3 const& ambient_light, ShadowParams const& shadow_params) -> void {
+                                         Vector3 const& ambient_light, float const skybox_intensity,
+                                         ShadowParams const& shadow_params) -> void {
   cb.GetData() = ShaderPerFrameConstants{
-    .ambient_light_color = ambient_light, .dir_shadow_cascade_count = shadow_params.cascade_count,
+    .ambient_light_color = ambient_light, .skybox_intensity = skybox_intensity,
+    .dir_shadow_cascade_count = shadow_params.cascade_count,
     .visualize_dir_shadow_cascades = shadow_params.visualize_cascades,
     .shadow_filtering_mode = ToShaderShadowFilteringMode(shadow_params.filtering_mode)
   };
@@ -3137,7 +3142,8 @@ auto SceneRenderer::RecordDepthOnlyPass(ExtractedFrameData const& frame_packet, 
 }
 
 
-auto SceneRenderer::DrawSubmesh(SubmeshData const& submesh, std::optional<wand::ParamField<UINT>> const meshlet_count_param_idx,
+auto SceneRenderer::DrawSubmesh(SubmeshData const& submesh,
+                                std::optional<wand::ParamField<UINT>> const meshlet_count_param_idx,
                                 std::optional<wand::ParamField<UINT>> const meshlet_offset_param_idx,
                                 std::optional<wand::ParamField<UINT>> const base_vertex_param_idx,
                                 wand::CommandList& cmd) -> void {

@@ -1,5 +1,7 @@
 #include "sorcery/scene/environment_component.hpp"
 
+#include <spdlog/spdlog.h>
+
 #include "sorcery/world.hpp"
 #include "sorcery/host/rendering/render_world.hpp"
 
@@ -11,7 +13,9 @@ RTTR_REGISTRATION {
       &sorcery::EnvironmentComponent::SetAmbientLightVector)
     .property("skyMode", &sorcery::EnvironmentComponent::GetSkyMode, &sorcery::EnvironmentComponent::SetSkyMode)
     .property("skyColor", &sorcery::EnvironmentComponent::GetSkyColor, &sorcery::EnvironmentComponent::SetSkyColor)
-    .property("skybox", &sorcery::EnvironmentComponent::GetSkybox, &sorcery::EnvironmentComponent::SetSkyboxRefl);
+    .property("skybox", &sorcery::EnvironmentComponent::GetSkybox, &sorcery::EnvironmentComponent::SetSkyboxRefl)
+    .property("skyboxIntensity", &sorcery::EnvironmentComponent::GetSkyboxIntensity,
+      &sorcery::EnvironmentComponent::SetSkyboxIntensity);
 }
 
 
@@ -80,6 +84,21 @@ auto EnvironmentComponent::GetSkybox() const -> AssetRef<Cubemap> {
 
 auto EnvironmentComponent::SetSkybox(AssetRef<Cubemap> const& skybox) -> void {
   skybox_ = skybox;
+}
+
+
+auto EnvironmentComponent::GetSkyboxIntensity() const -> float {
+  return skybox_intensity_;
+}
+
+
+auto EnvironmentComponent::SetSkyboxIntensity(float const intensity) -> void {
+  if (intensity < 0) {
+    spdlog::warn("Ignoring negative skybox intensity.");
+    return;
+  }
+
+  skybox_intensity_ = intensity;
 }
 
 
