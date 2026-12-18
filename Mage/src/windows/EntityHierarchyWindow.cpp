@@ -79,6 +79,8 @@ auto EntityHierarchyWindow::Draw() -> void {
     pending_rename_action_.reset();
   }
 
+  set_all_open_.reset();
+
   ExecutePendingRenameAction();
   ExecutePendingCommand();
 }
@@ -187,6 +189,16 @@ auto EntityHierarchyWindow::DrawBackgroundContextMenu() -> void {
       pending_command_ = CreateEntityCommand{.parent = nullptr};
     }
 
+    ImGui::Separator();
+
+    if (ImGui::MenuItem("Expand All")) {
+      pending_command_ = SetAllOpenCommand{.open = true};
+    }
+
+    if (ImGui::MenuItem("Collapse All")) {
+      pending_command_ = SetAllOpenCommand{.open = false};
+    }
+
     ImGui::EndPopup();
   }
 }
@@ -207,7 +219,9 @@ auto EntityHierarchyWindow::DrawEntityNode(Entity& entity, FilterState const& fi
   } else {
     flags |= ImGuiTreeNodeFlags_DefaultOpen;
 
-    if (filter_state.active && filter_state.just_edited) {
+    if (set_all_open_) {
+      ImGui::SetNextItemOpen(*set_all_open_);
+    } else if (filter_state.active && filter_state.just_edited) {
       ImGui::SetNextItemOpen(true);
     }
   }
@@ -227,6 +241,11 @@ auto EntityHierarchyWindow::DrawEntityNode(Entity& entity, FilterState const& fi
   auto const is_open{
     ImGui::TreeNodeEx(static_cast<void const*>(&entity), flags, "%.*s", static_cast<int>(name.size()), name.data())
   };
+
+  // Collapsed nodes don't draw their children, so write the descendants' open state directly.
+  if (set_all_open_ && !is_open) {
+    SetSubtreeOpenState(entity, *set_all_open_);
+  }
 
   if (is_renaming) {
     DrawRenameInput();
@@ -360,6 +379,20 @@ auto EntityHierarchyWindow::DrawRenameInput() -> void {
 }
 
 
+auto EntityHierarchyWindow::SetSubtreeOpenState(Entity const& entity, bool const open) const -> void {
+  // Same ID scope an open TreeNodeEx(&entity) pushes for its children.
+  ImGui::PushID(static_cast<void const*>(&entity));
+
+  for (auto const* const child : entity.GetTransform().GetChildren()) {
+    auto const child_entity = child->GetEntity();
+    ImGui::GetStateStorage()->SetInt(ImGui::GetID(static_cast<void const*>(child_entity.Get())), open ? 1 : 0);
+    SetSubtreeOpenState(*child_entity, open);
+  }
+
+  ImGui::PopID();
+}
+
+
 auto EntityHierarchyWindow::HandleShortcuts() -> void {
   if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || ImGui::GetIO().WantTextInput) {
     return;
@@ -421,6 +454,9 @@ auto EntityHierarchyWindow::ExecutePendingCommand() -> void {
     },
     [this](BeginRenameCommand const& cmd) {
       BeginRename(*cmd.target);
+    },
+    [this](SetAllOpenCommand const& cmd) {
+      set_all_open_ = cmd.open;
     }
   }, *command);
 }

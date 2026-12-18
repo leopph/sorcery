@@ -75,13 +75,19 @@ private:
   };
 
 
+  struct SetAllOpenCommand {
+    bool open;
+  };
+
+
   using EntityCommand = std::variant<
     CreateEntityCommand,
     DuplicateEntityCommand,
     DeleteEntityCommand,
     ReparentEntityCommand,
     InstantiatePrefabCommand,
-    BeginRenameCommand
+    BeginRenameCommand,
+    SetAllOpenCommand
   >;
 
 
@@ -128,6 +134,7 @@ private:
   auto DrawEntityDropTarget(ObserverPtr<Entity> new_parent) -> void;
   auto DrawPrefabDropTarget() -> void;
   auto DrawRenameInput() -> void;
+  auto SetSubtreeOpenState(Entity const& entity, bool open) const -> void;
   auto HandleShortcuts() -> void;
 
   [[nodiscard]]
@@ -151,6 +158,7 @@ private:
   std::optional<EntityCommand> pending_command_;
   std::optional<RenameContext> rename_ctx_;
   std::optional<PendingRenameAction> pending_rename_action_;
+  std::optional<bool> set_all_open_;
 
   constexpr static std::string_view kEntityDragDropTypeStr{"ENTITY"};
   constexpr static std::string_view kBackgroundContextMenuId{"EntityHierarchyContextMenu"};
