@@ -6,6 +6,7 @@
 #include <exception>
 #include <limits>
 #include <ranges>
+#include <string>
 #include <utility>
 
 #include "../editor_app.hpp"
@@ -35,6 +36,10 @@ auto EntityHierarchyWindow::Draw() -> void {
     std::numeric_limits<float>::max(), std::numeric_limits<float>::max()
   });
 
+  if (rename_ctx_) {
+    rename_ctx_->drawn_this_frame = false;
+  }
+
   if (ImGui::Begin("Entities", nullptr, ImGuiWindowFlags_NoCollapse)) {
     auto const filter_edited = DrawToolbar();
 
@@ -63,9 +68,18 @@ auto EntityHierarchyWindow::Draw() -> void {
 
     DrawEntityDropTarget(nullptr);
     DrawPrefabDropTarget();
+
+    HandleShortcuts();
   }
   ImGui::End();
 
+  // A rename whose entity wasn't drawn (filtered out, collapsed, deleted) is dropped, so we never touch a stale target.
+  if (rename_ctx_ && !rename_ctx_->drawn_this_frame) {
+    rename_ctx_.reset();
+    pending_rename_action_.reset();
+  }
+
+  ExecutePendingRenameAction();
   ExecutePendingCommand();
 }
 
@@ -170,7 +184,7 @@ auto EntityHierarchyWindow::DrawBackgroundContextMenu() -> void {
 
   if (ImGui::BeginPopup(kBackgroundContextMenuId.data())) {
     if (ImGui::MenuItem("Create New Entity")) {
-      pending_command_ = CreateEntityCommand{};
+      pending_command_ = CreateEntityCommand{.parent = nullptr};
     }
 
     ImGui::EndPopup();
@@ -202,19 +216,35 @@ auto EntityHierarchyWindow::DrawEntityNode(Entity& entity, FilterState const& fi
     flags |= ImGuiTreeNodeFlags_Selected;
   }
 
-  auto const name = entity.GetName();
+  auto const is_renaming = IsRenaming(entity);
+
+  if (is_renaming) {
+    flags |= ImGuiTreeNodeFlags_AllowOverlap;
+    rename_ctx_->drawn_this_frame = true;
+  }
+
+  auto const name = is_renaming ? std::string_view{} : entity.GetName();
   auto const is_open{
     ImGui::TreeNodeEx(static_cast<void const*>(&entity), flags, "%.*s", static_cast<int>(name.size()), name.data())
   };
 
-  DrawEntityDragSource(entity);
-  DrawEntityDropTarget(MakeObserver(&entity));
+  if (is_renaming) {
+    DrawRenameInput();
+  } else {
+    DrawEntityDragSource(entity);
+    DrawEntityDropTarget(MakeObserver(&entity));
 
-  if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
-    app_->SetSelectedObject(MakeObjectPtr(MakeObserver(&entity)));
+    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+      app_->SetSelectedObject(MakeObjectPtr(MakeObserver(&entity)));
+    }
+
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+        !ImGui::IsItemToggledOpen()) {
+      pending_command_ = BeginRenameCommand{MakeObserver(&entity)};
+    }
+
+    DrawEntityContextMenu(entity);
   }
-
-  DrawEntityContextMenu(entity);
 
   if (is_open) {
     for (auto const child : children) {
@@ -230,9 +260,26 @@ auto EntityHierarchyWindow::DrawEntityContextMenu(Entity& entity) -> void {
   if (ImGui::BeginPopupContextItem()) {
     app_->SetSelectedObject(MakeObjectPtr(MakeObserver(&entity)));
 
-    if (ImGui::MenuItem("Duplicate")) {
+    if (ImGui::MenuItem("Create Child")) {
+      pending_command_ = CreateEntityCommand{.parent = MakeObserver(&entity)};
+    }
+
+    if (ImGui::MenuItem("Rename", "F2")) {
+      pending_command_ = BeginRenameCommand{MakeObserver(&entity)};
+    }
+
+    if (ImGui::MenuItem("Duplicate", "Ctrl+D")) {
       pending_command_ = DuplicateEntityCommand{MakeObserver(&entity)};
     }
+
+    if (ImGui::MenuItem("Move to Root", nullptr, false, entity.GetTransform().GetParent() != nullptr)) {
+      pending_command_ = ReparentEntityCommand{
+        .target = MakeObserver(&entity),
+        .new_parent = nullptr
+      };
+    }
+
+    ImGui::Separator();
 
     if (ImGui::MenuItem("Delete")) {
       pending_command_ = DeleteEntityCommand{MakeObserver(&entity)};
@@ -292,6 +339,63 @@ auto EntityHierarchyWindow::DrawPrefabDropTarget() -> void {
 }
 
 
+auto EntityHierarchyWindow::DrawRenameInput() -> void {
+  ImGui::SameLine();
+
+  if (rename_ctx_->focus_requested) {
+    ImGui::SetKeyboardFocusHere();
+    rename_ctx_->focus_requested = false;
+  }
+
+  ImGui::SetNextItemWidth(-std::numeric_limits<float>::min());
+
+  auto constexpr flags{ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll};
+  auto const pressed_enter{ImGui::InputText("##EntityRename", &rename_ctx_->new_name, flags)};
+
+  if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    pending_rename_action_ = PendingRenameAction::kCancel;
+  } else if (pressed_enter || ImGui::IsItemDeactivated()) {
+    pending_rename_action_ = PendingRenameAction::kCommit;
+  }
+}
+
+
+auto EntityHierarchyWindow::HandleShortcuts() -> void {
+  if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || ImGui::GetIO().WantTextInput) {
+    return;
+  }
+
+  auto const selected = GetSelectedEntityInActiveWorld();
+
+  if (!selected) {
+    return;
+  }
+
+  if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) {
+    pending_command_ = DuplicateEntityCommand{selected};
+  } else if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) {
+    pending_command_ = BeginRenameCommand{selected};
+  }
+}
+
+
+auto EntityHierarchyWindow::GetSelectedEntityInActiveWorld() const -> ObserverPtr<Entity> {
+  auto const selected = ReflCast<Entity>(app_->GetSelectedObject());
+
+  if (!selected) {
+    return nullptr;
+  }
+
+  auto const entity = selected.Get();
+  return entity->GetWorld().Get() == &app_->GetActiveWorld() ? entity : nullptr;
+}
+
+
+auto EntityHierarchyWindow::IsRenaming(Entity const& entity) const -> bool {
+  return rename_ctx_ && rename_ctx_->target.Get() == &entity;
+}
+
+
 auto EntityHierarchyWindow::ExecutePendingCommand() -> void {
   if (!pending_command_) {
     return;
@@ -300,8 +404,8 @@ auto EntityHierarchyWindow::ExecutePendingCommand() -> void {
   auto const command = std::exchange(pending_command_, std::nullopt);
 
   std::visit(Overloaded{
-    [this](CreateEntityCommand const&) {
-      app_->GetActiveWorld().AddEntity(std::make_unique<Entity>());
+    [this](CreateEntityCommand const& cmd) {
+      ExecuteCreate(cmd.parent);
     },
     [this](DuplicateEntityCommand const& cmd) {
       ExecuteDuplicate(*cmd.target);
@@ -314,8 +418,42 @@ auto EntityHierarchyWindow::ExecutePendingCommand() -> void {
     },
     [this](InstantiatePrefabCommand const& cmd) {
       ExecuteInstantiatePrefab(*cmd.prefab);
+    },
+    [this](BeginRenameCommand const& cmd) {
+      BeginRename(*cmd.target);
     }
   }, *command);
+}
+
+
+auto EntityHierarchyWindow::ExecutePendingRenameAction() -> void {
+  auto const action = std::exchange(pending_rename_action_, std::nullopt);
+
+  if (!action || !rename_ctx_) {
+    return;
+  }
+
+  if (*action == PendingRenameAction::kCommit) {
+    if (auto const new_name = Trim(rename_ctx_->new_name); !new_name.empty()) {
+      rename_ctx_->target->SetName(new_name);
+    }
+  }
+
+  rename_ctx_.reset();
+}
+
+
+auto EntityHierarchyWindow::ExecuteCreate(ObserverPtr<Entity> const parent) const -> void {
+  auto entity = std::make_unique<Entity>();
+  auto const entity_obs = MakeObserver(entity.get());
+
+  app_->GetActiveWorld().AddEntity(std::move(entity));
+
+  if (parent) {
+    entity_obs->GetTransform().SetParent(&parent->GetTransform());
+  }
+
+  app_->SetSelectedObject(MakeObjectPtr(entity_obs));
 }
 
 
@@ -354,5 +492,15 @@ auto EntityHierarchyWindow::ExecuteReparent(Entity& target, ObserverPtr<Entity> 
 auto EntityHierarchyWindow::ExecuteInstantiatePrefab(Prefab const& prefab) const -> void {
   auto entities = prefab.Instantiate();
   app_->GetActiveWorld().AddEntities(entities);
+}
+
+
+auto EntityHierarchyWindow::BeginRename(Entity& target) -> void {
+  app_->SetSelectedObject(MakeObjectPtr(MakeObserver(&target)));
+
+  rename_ctx_ = RenameContext{
+    .target = MakeObserver(&target),
+    .new_name = std::string{target.GetName()}
+  };
 }
 }
