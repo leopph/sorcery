@@ -611,6 +611,7 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
 
     if (env_comp->GetSkyMode() == SkyMode::kSkybox) {
       packet.skybox_intensity = env_comp->GetSkyboxIntensity();
+      packet.env_rotation = env_comp->GetEntity()->GetTransform().GetWorldRotation();
 
       if (auto const cubemap{env_comp->GetSkybox().Observe()}) {
         packet.skybox_cubemap = tex_resolver_->Resolve(*cubemap, frame.GetUploadArena(), cmd);
@@ -1115,7 +1116,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
   auto& per_frame_cb{per_frame_cbs_[frame_idx]};
   SetPerFrameConstants(per_frame_cb, frame_packet.ambient_light, frame_packet.skybox_intensity,
-    frame_packet.shadow_params);
+    frame_packet.shadow_params, frame_packet.env_rotation);
 
   for (auto const& [cam_idx, prepared_cam] : std::views::enumerate(prepared_data_.cam_data)) {
     auto const& extracted_cam = frame_packet.cam_data[prepared_cam.extracted_data_idx];
@@ -2725,12 +2726,13 @@ auto SceneRenderer::RecordPositionalShadows(
 
 auto SceneRenderer::SetPerFrameConstants(MappedConstantBuffer<ShaderPerFrameConstants>& cb,
                                          Vector3 const& ambient_light, float const skybox_intensity,
-                                         ShadowParams const& shadow_params) -> void {
+                                         ShadowParams const& shadow_params, Quaternion const& env_rotation) -> void {
   cb.GetData() = ShaderPerFrameConstants{
     .ambient_light_color = ambient_light, .skybox_intensity = skybox_intensity,
     .dir_shadow_cascade_count = shadow_params.cascade_count,
     .visualize_dir_shadow_cascades = shadow_params.visualize_cascades,
-    .shadow_filtering_mode = ToShaderShadowFilteringMode(shadow_params.filtering_mode)
+    .shadow_filtering_mode = ToShaderShadowFilteringMode(shadow_params.filtering_mode),
+    .skybox_inv_rotation = Matrix4{env_rotation.Conjugate()}
   };
 }
 

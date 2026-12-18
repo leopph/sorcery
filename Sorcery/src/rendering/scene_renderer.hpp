@@ -309,6 +309,7 @@ private:
 
     Vector3 ambient_light;
     float skybox_intensity;
+    Quaternion env_rotation;
 
     wand::SharedDeviceHandle<wand::PipelineState> shadow_pso;
     wand::SharedDeviceHandle<wand::PipelineState> gbuffer_velocity_pso;
@@ -585,7 +586,8 @@ private:
     MappedConstantBuffer<ShaderPerFrameConstants>& cb,
     Vector3 const& ambient_light,
     float skybox_intensity,
-    ShadowParams const& shadow_params
+    ShadowParams const& shadow_params,
+    Quaternion const& env_rotation
   ) -> void;
 
   static

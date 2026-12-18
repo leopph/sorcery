@@ -54,6 +54,7 @@ float4 PsMain(VertexAttributes const vs_out) : SV_Target {
   TextureCube const cubemap = ResourceDescriptorHeap[g_params.cubemap_idx];
   SamplerState const samp = SamplerDescriptorHeap[g_params.samp_idx];
   ConstantBuffer<ShaderPerFrameConstants> const per_frame_cb = GetResource(g_params.per_frame_cb_idx);
-  return float4(per_frame_cb.skybox_intensity * cubemap.Sample(samp, vs_out.uv).rgb, 1);
+  return float4(per_frame_cb.skybox_intensity *
+                cubemap.Sample(samp, mul(vs_out.uv, (float3x3)per_frame_cb.skybox_inv_rotation)).rgb, 1);
 }
 #endif

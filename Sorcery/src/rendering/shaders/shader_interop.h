@@ -148,6 +148,7 @@ struct ShaderPerFrameConstants {
   BOOL visualize_dir_shadow_cascades;
   int shadow_filtering_mode;
   float pad;
+  float4x4 skybox_inv_rotation;
 };
 
 
