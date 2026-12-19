@@ -28,12 +28,25 @@
 namespace sorcery {
 namespace {
 auto CreateGraphicsDevice(CommandLineArgs const& args) -> std::unique_ptr<wand::GraphicsDevice> {
-  auto device = wand::GraphicsDevice::Create(
+  auto device_debug_level =
 #ifndef NDEBUG
-    wand::DeviceDebugLevel::kApi,
+      wand::DeviceDebugLevel::kApi
 #else
-    wand::DeviceDebugLevel::kNone,
+    wand::DeviceDebugLevel::kNone
 #endif
+    ;
+
+  if (auto const device_debug_arg = args.GetArg("device_debug")) {
+    if (device_debug_arg == "none") {
+      device_debug_level = wand::DeviceDebugLevel::kNone;
+    } else if (device_debug_arg == "api") {
+      device_debug_level = wand::DeviceDebugLevel::kApi;
+    } else if (device_debug_arg == "gpu") {
+      device_debug_level = wand::DeviceDebugLevel::kGpu;
+    }
+  }
+
+  auto device = wand::GraphicsDevice::Create(device_debug_level,
     args.HasArg("swrendering") ? wand::DeviceType::kSoftware : wand::DeviceType::kHardware);
 
   if (!device) {
