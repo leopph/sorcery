@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 
+#include "sorcery/util.hpp"
 #include "sorcery/host/object_registry.hpp"
 
 
@@ -27,7 +28,10 @@ auto RenderResourceRegistry::CreateResource<RenderTexture>() const -> std::uniqu
 
 
 template<typename T>
-auto RenderResourceRegistry::CreateOrGetResource(ObjectId const& id) -> QueryResult<T> {
+auto RenderResourceRegistry::CreateOrGetResource(
+  ObjectId const& id,
+  DeferredReleaseQueue& release_queue
+) -> QueryResult<T> {
   assert(id.IsValid());
 
   if (associations_.size() <= id.idx) {
@@ -40,6 +44,7 @@ auto RenderResourceRegistry::CreateOrGetResource(ObjectId const& id) -> QueryRes
     auto res = CreateResource<T>();
     auto const obs = MakeObserver(res.get());
     assoc.generation = id.gen;
+    ReleaseResource(assoc.resource, release_queue);
     assoc.resource = std::move(res);
     return {obs, true};
   }
@@ -57,22 +62,25 @@ RenderResourceRegistry::RenderResourceRegistry(wand::GraphicsDevice& device, Obj
   obj_registry_{&obj_registry} {}
 
 
-auto RenderResourceRegistry::CreateOrGetMaterial(ObjectId const& id) -> QueryResult<RenderMaterial> {
-  return CreateOrGetResource<RenderMaterial>(id);
+auto RenderResourceRegistry::CreateOrGetMaterial(ObjectId const& id,
+                                                 DeferredReleaseQueue& release_queue) -> QueryResult<RenderMaterial> {
+  return CreateOrGetResource<RenderMaterial>(id, release_queue);
 }
 
 
-auto RenderResourceRegistry::CreateOrGetMesh(ObjectId const& id) -> QueryResult<RenderMesh> {
-  return CreateOrGetResource<RenderMesh>(id);
+auto RenderResourceRegistry::CreateOrGetMesh(ObjectId const& id,
+                                             DeferredReleaseQueue& release_queue) -> QueryResult<RenderMesh> {
+  return CreateOrGetResource<RenderMesh>(id, release_queue);
 }
 
 
-auto RenderResourceRegistry::CreateOrGetTexture(ObjectId const& id) -> QueryResult<RenderTexture> {
-  return CreateOrGetResource<RenderTexture>(id);
+auto RenderResourceRegistry::CreateOrGetTexture(ObjectId const& id,
+                                                DeferredReleaseQueue& release_queue) -> QueryResult<RenderTexture> {
+  return CreateOrGetResource<RenderTexture>(id, release_queue);
 }
 
 
-auto RenderResourceRegistry::CollectGarbage(std::size_t const budget) -> void {
+auto RenderResourceRegistry::CollectGarbage(DeferredReleaseQueue& queue, std::size_t const budget) -> void {
   if (associations_.empty()) {
     return;
   }
@@ -98,8 +106,19 @@ auto RenderResourceRegistry::CollectGarbage(std::size_t const budget) -> void {
     };
 
     if (!obj_registry_->Resolve(src_id)) {
+      ReleaseResource(assoc.resource, queue);
       assoc.resource = std::monostate{};
     }
   }
+}
+
+
+auto RenderResourceRegistry::ReleaseResource(RenderResource& res, DeferredReleaseQueue& release_queue) -> void {
+  std::visit(Overloaded{
+    [&](std::unique_ptr<RenderMesh> const& mesh) { mesh->ReleaseInto(release_queue); },
+    [&](std::unique_ptr<RenderMaterial> const& material) { material->ReleaseInto(release_queue); },
+    [&](std::unique_ptr<RenderTexture> const& texture) { texture->ReleaseInto(release_queue); },
+    []([[maybe_unused]] std::monostate const ms) {}
+  }, res);
 }
 }

@@ -197,8 +197,8 @@ auto App::Run() -> void {
       RecordRenderFrame(frame);
       data_->frame_scheduler.SubmitFrame(frame);
       data_->graphics_device->Present(*data_->swap_chain);
-      data_->render_instance_registry.CollectGarbage(100uz);
-      data_->render_resource_registry.CollectGarbage(100uz);
+      data_->render_instance_registry.CollectGarbage(frame.GetDeferredReleaseQueue(), 100uz);
+      data_->render_resource_registry.CollectGarbage(frame.GetDeferredReleaseQueue(), 100uz);
       data_->rt_pool.CollectGarbage(frame);
     });
 

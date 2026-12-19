@@ -11,9 +11,15 @@
 
 
 namespace sorcery::rendering {
+class DeferredReleaseQueue;
+
+
 class SkinnedRenderMeshInstance {
 public:
-  auto Init(wand::GraphicsDevice& device, std::uint64_t vtx_count, std::uint64_t bone_count) -> void;
+  auto Init(wand::GraphicsDevice& device, DeferredReleaseQueue& release_queue, std::uint64_t vtx_count,
+            std::uint64_t bone_count) -> void;
+
+  auto ReleaseInto(DeferredReleaseQueue& release_queue) const -> void;
 
   [[nodiscard]]
   auto GetState() -> RenderMeshInstanceState&;

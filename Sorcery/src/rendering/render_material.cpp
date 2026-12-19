@@ -2,6 +2,7 @@
 
 #include "rendering/constant_buffer.hpp"
 #include "rendering/shaders/shader_interop.h"
+#include "sorcery/host/rendering/deferred_release_queue.hpp"
 
 
 namespace sorcery::rendering {
@@ -31,5 +32,10 @@ auto RenderMaterial::GetTextureIds() const -> std::array<ObjectId, 7> const& {
 
 auto RenderMaterial::SetTextureIds(std::array<ObjectId, 7> const& ids) -> void {
   tex_ids_ = ids;
+}
+
+
+auto RenderMaterial::ReleaseInto(DeferredReleaseQueue& queue) const -> void {
+  queue.Release(cb_);
 }
 }

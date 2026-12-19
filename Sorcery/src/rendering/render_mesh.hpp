@@ -6,11 +6,16 @@
 
 
 namespace sorcery::rendering {
+class DeferredReleaseQueue;
+
+
 class RenderMesh {
 public:
-  auto Init(wand::GraphicsDevice& device, std::uint64_t vtx_count, std::uint64_t meshlet_count,
-            std::uint64_t vtx_idx_byte_count, std::uint64_t prim_idx_count, std::uint64_t cull_data_count,
-            bool has_skinning_data) -> void;
+  auto Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue, std::uint64_t vtx_count,
+            std::uint64_t meshlet_count, std::uint64_t vtx_idx_byte_count, std::uint64_t prim_idx_count,
+            std::uint64_t cull_data_count, bool has_skinning_data) -> void;
+
+  auto ReleaseInto(DeferredReleaseQueue& queue) const -> void;
 
   [[nodiscard]]
   auto GetPositionBuffer() const -> wand::SharedDeviceHandle<wand::BufferView> const&;

@@ -4,6 +4,7 @@
 
 #include <sorcery/Core.hpp>
 #include <sorcery/host/rendering/command_list_pool.hpp>
+#include <sorcery/host/rendering/deferred_release_queue.hpp>
 #include <sorcery/host/rendering/upload_arena.hpp>
 
 
@@ -31,6 +32,9 @@ public:
   [[nodiscard]] SORCERYAPI
   auto GetUploadArena() -> UploadArena&;
 
+  [[nodiscard]] SORCERYAPI
+  auto GetDeferredReleaseQueue() -> DeferredReleaseQueue&;
+
   RenderFrame(RenderFrame const& other) = delete;
   RenderFrame(RenderFrame&& other) noexcept = delete;
 
@@ -49,6 +53,7 @@ private:
 
   CommandListPool free_cmd_lists_;
   UploadArena upload_arena_;
+  DeferredReleaseQueue deferred_release_queue_;
   std::vector<ObserverPtr<wand::CommandList>> queued_cmd_lists_;
   std::uint32_t idx_;
   std::uint32_t prev_idx_;

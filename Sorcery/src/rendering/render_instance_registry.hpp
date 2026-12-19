@@ -29,12 +29,18 @@ public:
   explicit RenderInstanceRegistry(ObjectRegistry const& obj_registry);
 
   [[nodiscard]]
-  auto CreateOrGetStaticInstance(ObjectId const& id) -> QueryResult<StaticRenderMeshInstance>;
+  auto CreateOrGetStaticInstance(
+    ObjectId const& id,
+    DeferredReleaseQueue& release_queue
+  ) -> QueryResult<StaticRenderMeshInstance>;
 
   [[nodiscard]]
-  auto CreateOrGetSkinnedInstance(ObjectId const& id) -> QueryResult<SkinnedRenderMeshInstance>;
+  auto CreateOrGetSkinnedInstance(
+    ObjectId const& id,
+    DeferredReleaseQueue& release_queue
+  ) -> QueryResult<SkinnedRenderMeshInstance>;
 
-  auto CollectGarbage(std::size_t budget) -> void;
+  auto CollectGarbage(DeferredReleaseQueue& release_queue, std::size_t budget) -> void;
 
 private:
   using RenderInstance = std::variant<
@@ -56,7 +62,9 @@ private:
 
   template<typename T>
   [[nodiscard]]
-  auto CreateOrGetInstance(ObjectId const& id) -> QueryResult<T>;
+  auto CreateOrGetInstance(ObjectId const& id, DeferredReleaseQueue& release_queue) -> QueryResult<T>;
+
+  static auto ReleaseInstance(RenderInstance& inst, DeferredReleaseQueue& release_queue) -> void;
 
   ObserverPtr<ObjectRegistry const> object_registry_;
   std::vector<Association> associations_;

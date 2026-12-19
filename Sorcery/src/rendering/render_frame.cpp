@@ -37,6 +37,11 @@ auto RenderFrame::GetUploadArena() -> UploadArena& {
 }
 
 
+auto RenderFrame::GetDeferredReleaseQueue() -> DeferredReleaseQueue& {
+  return deferred_release_queue_;
+}
+
+
 RenderFrame::RenderFrame(wand::GraphicsDevice& device, std::uint32_t const idx, std::uint32_t const prev_idx) :
   free_cmd_lists_{device},
   upload_arena_{device},
@@ -48,6 +53,7 @@ auto RenderFrame::ResetForReuse(std::uint64_t const frame_num) -> void {
   upload_arena_.Reset();
   free_cmd_lists_.Reset();
   queued_cmd_lists_.clear();
+  deferred_release_queue_.Clear();
 
   num_ = frame_num;
 

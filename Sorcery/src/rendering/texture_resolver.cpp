@@ -3,9 +3,9 @@
 #include <cassert>
 
 #include "rendering/render_resource_registry.hpp"
-#include "sorcery/host/rendering/upload_arena.hpp"
 #include "sorcery/assets/Cubemap.hpp"
 #include "sorcery/assets/Texture2D.hpp"
+#include "sorcery/host/rendering/upload_arena.hpp"
 
 
 namespace sorcery::rendering {
@@ -17,15 +17,16 @@ TextureResolver::TextureResolver(wand::GraphicsDevice& device, RenderResourceReg
 auto TextureResolver::Resolve(
   Texture2D& tex,
   UploadArena& upload_arena,
+  DeferredReleaseQueue& release_queue,
   wand::CommandList& cmd
 ) const -> wand::SharedDeviceHandle<wand::Texture> {
-  auto const [render_tex, is_new] = registry_->CreateOrGetTexture(tex.GetId());
+  auto const [render_tex, is_new] = registry_->CreateOrGetTexture(tex.GetId(), release_queue);
 
   if (is_new) {
     auto const img = tex.GetData();
     assert(img);
 
-    Upload(*img, *render_tex, upload_arena, cmd);
+    Upload(*img, *render_tex, upload_arena, release_queue, cmd);
 
     if (tex.GetCpuDataPolicy() == CpuResidencyPolicy::kReleaseAfterUpload) {
       detail::ClearTex2DCpuData(tex);
@@ -39,15 +40,16 @@ auto TextureResolver::Resolve(
 auto TextureResolver::Resolve(
   Cubemap& cubemap,
   UploadArena& upload_arena,
+  DeferredReleaseQueue& release_queue,
   wand::CommandList& cmd
 ) const -> wand::SharedDeviceHandle<wand::Texture> {
-  auto const [render_tex, is_new] = registry_->CreateOrGetTexture(cubemap.GetId());
+  auto const [render_tex, is_new] = registry_->CreateOrGetTexture(cubemap.GetId(), release_queue);
 
   if (is_new) {
     auto const img = cubemap.GetData();
     assert(img);
 
-    Upload(*img, *render_tex, upload_arena, cmd);
+    Upload(*img, *render_tex, upload_arena, release_queue, cmd);
 
     if (cubemap.GetCpuDataPolicy() == CpuResidencyPolicy::kReleaseAfterUpload) {
       detail::ClearCubemapCpuData(cubemap);
@@ -62,9 +64,10 @@ auto TextureResolver::Upload(
   DirectX::ScratchImage const& img,
   RenderTexture& render_tex,
   UploadArena& upload_arena,
+  DeferredReleaseQueue& release_queue,
   wand::CommandList& cmd
 ) const -> void {
-  render_tex.Init(*device_, img.GetMetadata());
+  render_tex.Init(*device_, release_queue, img.GetMetadata());
 
   std::vector<D3D12_SUBRESOURCE_DATA> subresource_data;
   subresource_data.reserve(img.GetImageCount());

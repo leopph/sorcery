@@ -121,12 +121,14 @@ auto ImGuiRenderer::ExtractFrame(rendering::RenderFrame& frame) -> void {
     if (auto const tex = std::get_if<ObjectPtr<Texture2D>>(&ref)) {
       auto const observed = tex->Get();
       draw_data.textures.emplace_back(observed
-                                        ? tex_resolver_->Resolve(*observed, frame.GetUploadArena(), cmd)
+                                        ? tex_resolver_->Resolve(*observed, frame.GetUploadArena(),
+                                          frame.GetDeferredReleaseQueue(), cmd)
                                         : nullptr);
     } else if (auto const cubemap = std::get_if<ObjectPtr<Cubemap>>(&ref)) {
       auto const observed = cubemap->Get();
       draw_data.textures.emplace_back(observed
-                                        ? tex_resolver_->Resolve(*observed, frame.GetUploadArena(), cmd)
+                                        ? tex_resolver_->Resolve(*observed, frame.GetUploadArena(),
+                                          frame.GetDeferredReleaseQueue(), cmd)
                                         : nullptr);
     } else {
       draw_data.textures.emplace_back(std::get<std::shared_ptr<rendering::RenderTarget>>(ref)->GetColorTex());

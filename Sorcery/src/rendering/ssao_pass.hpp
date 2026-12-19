@@ -15,13 +15,12 @@
 namespace sorcery::rendering {
 class RenderFrame;
 class TemporaryRenderTargetPool;
+class DeferredReleaseQueue;
 
 
 class SsaoPass {
 public:
   struct FrameData {
-    wand::SharedDeviceHandle<wand::PipelineState> ssao_pso;
-    wand::SharedDeviceHandle<wand::PipelineState> blur_pso;
     wand::SharedDeviceHandle<wand::BufferView> samples_buf;
     SsaoParams params;
     std::optional<std::uint32_t> gen_samples_count;
@@ -62,8 +61,6 @@ public:
     ViewContext const& view_ctx,
     Input const& input
   ) const -> Output;
-
-  auto RecreatePipelines() -> void;
 
 private:
   static

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 
+#include "sorcery/util.hpp"
 #include "sorcery/host/object_registry.hpp"
 
 
@@ -23,7 +24,10 @@ auto RenderInstanceRegistry::CreateInstance<
 
 
 template<typename T>
-auto RenderInstanceRegistry::CreateOrGetInstance(ObjectId const& id) -> QueryResult<T> {
+auto RenderInstanceRegistry::CreateOrGetInstance(
+  ObjectId const& id,
+  DeferredReleaseQueue& release_queue
+) -> QueryResult<T> {
   assert(id.IsValid());
 
   if (associations_.size() <= id.idx) {
@@ -36,6 +40,7 @@ auto RenderInstanceRegistry::CreateOrGetInstance(ObjectId const& id) -> QueryRes
     auto inst = CreateInstance<T>();
     auto const obs = MakeObserver(inst.get());
     assoc.generation = id.gen;
+    ReleaseInstance(assoc.instance, release_queue);
     assoc.instance = std::move(inst);
     return {obs, true};
   }
@@ -52,18 +57,20 @@ RenderInstanceRegistry::RenderInstanceRegistry(ObjectRegistry const& obj_registr
 
 
 auto RenderInstanceRegistry::CreateOrGetStaticInstance(
-  ObjectId const& id) -> QueryResult<StaticRenderMeshInstance> {
-  return CreateOrGetInstance<StaticRenderMeshInstance>(id);
+  ObjectId const& id, DeferredReleaseQueue& release_queue
+) -> QueryResult<StaticRenderMeshInstance> {
+  return CreateOrGetInstance<StaticRenderMeshInstance>(id, release_queue);
 }
 
 
 auto RenderInstanceRegistry::CreateOrGetSkinnedInstance(
-  ObjectId const& id) -> QueryResult<SkinnedRenderMeshInstance> {
-  return CreateOrGetInstance<SkinnedRenderMeshInstance>(id);
+  ObjectId const& id, DeferredReleaseQueue& release_queue
+) -> QueryResult<SkinnedRenderMeshInstance> {
+  return CreateOrGetInstance<SkinnedRenderMeshInstance>(id, release_queue);
 }
 
 
-auto RenderInstanceRegistry::CollectGarbage(std::size_t const budget) -> void {
+auto RenderInstanceRegistry::CollectGarbage(DeferredReleaseQueue& release_queue, std::size_t const budget) -> void {
   if (associations_.empty()) {
     return;
   }
@@ -89,8 +96,18 @@ auto RenderInstanceRegistry::CollectGarbage(std::size_t const budget) -> void {
     };
 
     if (!object_registry_->Resolve(src_id)) {
+      ReleaseInstance(assoc.instance, release_queue);
       assoc.instance = std::monostate{};
     }
   }
+}
+
+
+auto RenderInstanceRegistry::ReleaseInstance(RenderInstance& inst, DeferredReleaseQueue& release_queue) -> void {
+  std::visit(Overloaded{
+    []([[maybe_unused]] std::unique_ptr<StaticRenderMeshInstance> const& static_inst) {},
+    [&](std::unique_ptr<SkinnedRenderMeshInstance> const& skinned_inst) { skinned_inst->ReleaseInto(release_queue); },
+    []([[maybe_unused]] std::monostate const ms) {}
+  }, inst);
 }
 }

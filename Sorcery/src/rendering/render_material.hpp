@@ -9,6 +9,9 @@
 
 
 namespace sorcery::rendering {
+class DeferredReleaseQueue;
+
+
 class RenderMaterial {
 public:
   explicit RenderMaterial(wand::GraphicsDevice& device);
@@ -30,6 +33,8 @@ public:
   [[nodiscard]]
   auto GetTextureIds() const -> std::array<ObjectId, 7> const&;
   auto SetTextureIds(std::array<ObjectId, 7> const& ids) -> void;
+
+  auto ReleaseInto(DeferredReleaseQueue& queue) const -> void;
 
 private:
   wand::SharedDeviceHandle<wand::BufferView> cb_;

@@ -1,10 +1,14 @@
 #include "render_texture.hpp"
 
+#include "sorcery/host/rendering/deferred_release_queue.hpp"
 #include "sorcery/rendering/dxgi_format.hpp"
 
 
 namespace sorcery::rendering {
-auto RenderTexture::Init(wand::GraphicsDevice& device, DirectX::TexMetadata const& metadata) -> void {
+auto RenderTexture::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue,
+                         DirectX::TexMetadata const& metadata) -> void {
+  ReleaseInto(queue);
+
   wand::TextureDesc desc;
   desc.width = static_cast<UINT>(metadata.width);
   desc.mip_levels = static_cast<UINT16>(metadata.mipLevels);
@@ -41,6 +45,13 @@ auto RenderTexture::Init(wand::GraphicsDevice& device, DirectX::TexMetadata cons
   }
 
   tex_ = device.CreateTexture(desc, wand::CpuAccess::kNone, nullptr);
+}
+
+
+auto RenderTexture::ReleaseInto(DeferredReleaseQueue& queue) const -> void {
+  if (tex_) {
+    queue.Release(tex_);
+  }
 }
 
 

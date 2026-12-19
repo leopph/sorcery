@@ -19,6 +19,7 @@ namespace rendering {
 class RenderResourceRegistry;
 class RenderTexture;
 class UploadArena;
+class DeferredReleaseQueue;
 
 
 class TextureResolver {
@@ -36,6 +37,7 @@ public:
   auto Resolve(
     Texture2D& tex,
     UploadArena& upload_arena,
+    DeferredReleaseQueue& release_queue,
     wand::CommandList& cmd
   ) const -> wand::SharedDeviceHandle<wand::Texture>;
 
@@ -43,6 +45,7 @@ public:
   auto Resolve(
     Cubemap& cubemap,
     UploadArena& upload_arena,
+    DeferredReleaseQueue& release_queue,
     wand::CommandList& cmd
   ) const -> wand::SharedDeviceHandle<wand::Texture>;
 
@@ -51,6 +54,7 @@ private:
     DirectX::ScratchImage const& img,
     RenderTexture& render_tex,
     UploadArena& upload_arena,
+    DeferredReleaseQueue& release_queue,
     wand::CommandList& cmd
   ) const -> void;
 

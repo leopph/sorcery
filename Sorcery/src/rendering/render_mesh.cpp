@@ -2,12 +2,16 @@
 
 #include "sorcery/mesh_data.hpp"
 #include "sorcery/util.hpp"
+#include "sorcery/host/rendering/deferred_release_queue.hpp"
 
 
 namespace sorcery::rendering {
-auto RenderMesh::Init(wand::GraphicsDevice& device, std::uint64_t const vtx_count, std::uint64_t const meshlet_count,
-                      std::uint64_t const vtx_idx_byte_count, std::uint64_t const prim_idx_count,
-                      std::uint64_t const cull_data_count, bool const has_skinning_data) -> void {
+auto RenderMesh::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue, std::uint64_t const vtx_count,
+                      std::uint64_t const meshlet_count, std::uint64_t const vtx_idx_byte_count,
+                      std::uint64_t const prim_idx_count, std::uint64_t const cull_data_count,
+                      bool const has_skinning_data) -> void {
+  ReleaseInto(queue);
+
   using wand::BufferDesc;
   using wand::BufferViewDesc;
   using wand::BufferUsage;
@@ -149,6 +153,40 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, std::uint64_t const vtx_coun
       },
       .usage = BufferViewUsage::kShaderResource
     }, wand::CpuAccess::kNone);
+}
+
+
+auto RenderMesh::ReleaseInto(DeferredReleaseQueue& queue) const -> void {
+  if (pos_buf_) {
+    queue.Release(pos_buf_);
+  }
+  if (norm_buf_) {
+    queue.Release(norm_buf_);
+  }
+  if (tan_buf_) {
+    queue.Release(tan_buf_);
+  }
+  if (uv_buf_) {
+    queue.Release(uv_buf_);
+  }
+  if (bone_weight_buf_) {
+    queue.Release(bone_weight_buf_);
+  }
+  if (bone_idx_buf_) {
+    queue.Release(bone_idx_buf_);
+  }
+  if (meshlet_buf_) {
+    queue.Release(meshlet_buf_);
+  }
+  if (vertex_idx_buf_) {
+    queue.Release(vertex_idx_buf_);
+  }
+  if (prim_idx_buf_) {
+    queue.Release(prim_idx_buf_);
+  }
+  if (cull_data_buf_) {
+    queue.Release(cull_data_buf_);
+  }
 }
 
 

@@ -20,6 +20,9 @@ class ObjectRegistry;
 
 
 namespace rendering {
+class DeferredReleaseQueue;
+
+
 class RenderResourceRegistry {
 public:
   template<typename T>
@@ -32,15 +35,15 @@ public:
   RenderResourceRegistry(wand::GraphicsDevice& device, ObjectRegistry const& obj_registry);
 
   [[nodiscard]]
-  auto CreateOrGetMaterial(ObjectId const& id) -> QueryResult<RenderMaterial>;
+  auto CreateOrGetMaterial(ObjectId const& id, DeferredReleaseQueue& release_queue) -> QueryResult<RenderMaterial>;
 
   [[nodiscard]]
-  auto CreateOrGetMesh(ObjectId const& id) -> QueryResult<RenderMesh>;
+  auto CreateOrGetMesh(ObjectId const& id, DeferredReleaseQueue& release_queue) -> QueryResult<RenderMesh>;
 
   [[nodiscard]]
-  auto CreateOrGetTexture(ObjectId const& id) -> QueryResult<RenderTexture>;
+  auto CreateOrGetTexture(ObjectId const& id, DeferredReleaseQueue& release_queue) -> QueryResult<RenderTexture>;
 
-  auto CollectGarbage(std::size_t budget) -> void;
+  auto CollectGarbage(DeferredReleaseQueue& queue, std::size_t budget) -> void;
 
 private:
   using RenderResource = std::variant<
@@ -64,8 +67,9 @@ private:
 
   template<typename T>
   [[nodiscard]]
-  auto CreateOrGetResource(ObjectId const& id) -> QueryResult<T>;
+  auto CreateOrGetResource(ObjectId const& id, DeferredReleaseQueue& release_queue) -> QueryResult<T>;
 
+  static auto ReleaseResource(RenderResource& res, DeferredReleaseQueue& release_queue) -> void;
 
   ObserverPtr<wand::GraphicsDevice> device_;
   ObserverPtr<ObjectRegistry const> obj_registry_;

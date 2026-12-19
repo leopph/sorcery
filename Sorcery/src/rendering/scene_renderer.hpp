@@ -310,20 +310,6 @@ private:
     Vector3 ambient_light;
     float skybox_intensity;
     Quaternion env_rotation;
-
-    wand::SharedDeviceHandle<wand::PipelineState> shadow_pso;
-    wand::SharedDeviceHandle<wand::PipelineState> gbuffer_velocity_pso;
-    wand::SharedDeviceHandle<wand::PipelineState> depth_resolve_pso;
-    wand::SharedDeviceHandle<wand::PipelineState> line_gizmo_pso;
-    wand::SharedDeviceHandle<wand::PipelineState> deferred_lighting_pso;
-    wand::SharedDeviceHandle<wand::PipelineState> post_process_pso;
-    wand::SharedDeviceHandle<wand::PipelineState> skybox_pso;
-    wand::SharedDeviceHandle<wand::PipelineState> ssr_compose_pso;
-    wand::SharedDeviceHandle<wand::PipelineState> ssr_pso;
-    wand::SharedDeviceHandle<wand::PipelineState> taa_resolve_pso;
-    wand::SharedDeviceHandle<wand::PipelineState> vtx_skinning_pso;
-    wand::SharedDeviceHandle<wand::PipelineState> irradiance_pso;
-    wand::SharedDeviceHandle<wand::PipelineState> envmap_prefilter_pso;
   };
 
 
@@ -464,6 +450,7 @@ private:
     GeometryBatch& geom_batch,
     Matrix4 const& prev_local_to_world_mtx,
     UploadArena& upload_arena,
+    DeferredReleaseQueue& release_queue,
     wand::CommandList& cmd, ExtractedFrameData& packet
   ) const -> void;
 
@@ -485,7 +472,8 @@ private:
   auto SyncMesh(
     Mesh& mesh,
     RenderMesh& render_mesh,
-    RenderFrame& frame, wand::CommandList& cmd
+    RenderFrame& frame,
+    wand::CommandList& cmd
   ) const -> void;
 
   static
@@ -496,7 +484,8 @@ private:
 
   auto SyncSkinnedInstance(
     SkinnedMeshComponent const& comp,
-    SkinnedRenderMeshInstance& inst
+    SkinnedRenderMeshInstance& inst,
+    DeferredReleaseQueue& release_queue
   ) const -> void;
 
   [[nodiscard]] static
@@ -561,6 +550,7 @@ private:
   static
   auto EnsureCameraLightingBufferCapacity(
     wand::GraphicsDevice& device,
+    DeferredReleaseQueue& release_queue,
     CameraLightingDataBuffer& storage,
     std::size_t required_count
   ) -> void;
@@ -614,7 +604,7 @@ private:
     float max_abs_scaling, bool disable_meshlet_culling
   ) -> void;
 
-  auto RecreatePipelines() -> void;
+  auto RecreateColorTargetPipelines(DeferredReleaseQueue& release_queue, DXGI_FORMAT color_buffer_format) -> void;
 
   auto ReleaseUnusedViewHistories(RenderFrame const& frame) -> void;
   auto ReleaseUnusedEnvironmentLighting(RenderFrame const& frame) -> void;
@@ -655,29 +645,32 @@ private:
     wand::CommandList& cmd
   ) -> void;
 
-  static auto constexpr imprecise_color_buffer_format_{DXGI_FORMAT_R11G11B10_FLOAT};
-  static auto constexpr precise_color_buffer_format_{DXGI_FORMAT_R16G16B16A16_FLOAT};
-  static auto constexpr depth_format_{DXGI_FORMAT_D32_FLOAT};
-  static auto constexpr render_target_format_{DXGI_FORMAT_R8G8B8A8_UNORM};
-  static auto constexpr normal_buffer_format_{DXGI_FORMAT_R8G8B8A8_SNORM};
-  static auto constexpr gbuffer0_format_{DXGI_FORMAT_R8G8B8A8_UNORM};
-  static auto constexpr gbuffer1_format_{DXGI_FORMAT_R16G16_FLOAT};
-  static auto constexpr gbuffer2_format_{DXGI_FORMAT_R8G8_UNORM};
-  static auto constexpr gbuffer3_format_{DXGI_FORMAT_R11G11B10_FLOAT};
-  static auto constexpr velocity_format_{DXGI_FORMAT_R16G16_FLOAT};
-  static auto constexpr irradiance_map_format_{DXGI_FORMAT_R16G16B16A16_FLOAT};
-  static auto constexpr prefiltered_env_map_format_{DXGI_FORMAT_R16G16B16A16_FLOAT};
-  static auto constexpr brdf_integration_map_format_{DXGI_FORMAT_R16G16_FLOAT};
+  static auto constexpr kStandardColorBufferFormat{DXGI_FORMAT_R11G11B10_FLOAT};
+  static auto constexpr kPreciseColorBufferFormat{DXGI_FORMAT_R16G16B16A16_FLOAT};
+  static auto constexpr kDepthFormat{DXGI_FORMAT_D32_FLOAT};
+  static auto constexpr kSdrTargetFormat{DXGI_FORMAT_R8G8B8A8_UNORM};
+  static auto constexpr kNormalBufferFormat{DXGI_FORMAT_R8G8B8A8_SNORM};
+  static auto constexpr kGbuffer0Format{DXGI_FORMAT_R8G8B8A8_UNORM};
+  static auto constexpr kGbuffer1Format{DXGI_FORMAT_R16G16_FLOAT};
+  static auto constexpr kGbuffer2Format{DXGI_FORMAT_R8G8_UNORM};
+  static auto constexpr kGbuffer3Format{DXGI_FORMAT_R11G11B10_FLOAT};
+  static auto constexpr kVelocityFormat{DXGI_FORMAT_R16G16_FLOAT};
+  static auto constexpr kIrradianceMapFormat{DXGI_FORMAT_R16G16B16A16_FLOAT};
+  static auto constexpr kPrefilteredEnvMapFormat{DXGI_FORMAT_R16G16B16A16_FLOAT};
+  static auto constexpr kBrdfIntegrationMapFormat{DXGI_FORMAT_R16G16_FLOAT};
   static auto constexpr kTaaHistoryFormat{DXGI_FORMAT_R16G16B16A16_FLOAT};
-  static constexpr unsigned taa_subpixel_sample_count_{8};
-  static constexpr UINT irradiance_map_size_{64};
-  static constexpr UINT prefiltered_env_map_size_{1024};
-  static constexpr UINT brdf_integration_map_size_{128};
-  static constexpr auto frame_packet_invalid_idx{~0u};
+  static constexpr unsigned kTaaSubpixelSampleCount{8};
+  static constexpr UINT kIrradianceMapSize{64};
+  static constexpr UINT kPrefilteredEnvMapSize{1024};
+  static constexpr UINT kBrdfIntegrationMapSize{128};
+  static constexpr auto kFramePacketInvalidIdx{~0u};
   static constexpr std::uint64_t kEnvironmentLightingMaxUnusedFrames{10};
   static_assert(kEnvironmentLightingMaxUnusedFrames >= kFramesInFlight && "Environment lighting lifetime too short!");
   static constexpr std::uint64_t kViewHistoryMaxUnusedFrames{10};
   static_assert(kViewHistoryMaxUnusedFrames >= kFramesInFlight && "View history lifetime too short!");
+  static CD3DX12_DEPTH_STENCIL_DESC1 const kDepthStencilWrite;
+  static CD3DX12_DEPTH_STENCIL_DESC1 const kDepthStencilReadNotEqual;
+  static CD3DX12_DEPTH_STENCIL_DESC1 const kDepthStencilDisabled;
 
   ObserverPtr<wand::GraphicsDevice> device_;
   ObserverPtr<TemporaryRenderTargetPool> rt_pool_;
@@ -762,7 +755,8 @@ private:
   bool ssao_enabled_{true};
   bool ssr_enabled_{false};
 
-  DXGI_FORMAT color_buffer_format_{imprecise_color_buffer_format_};
+  DXGI_FORMAT color_buffer_format_{kStandardColorBufferFormat};
+  DXGI_FORMAT pso_color_format_{DXGI_FORMAT_UNKNOWN};
 
   std::unordered_map<ViewHistoryKey, ViewHistory> view_histories_;
   std::unordered_map<ObserverPtr<wand::Texture const>, EnvironmentLighting> env_lighting_cache_;

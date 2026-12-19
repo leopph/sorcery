@@ -250,13 +250,11 @@ SceneRenderer::SceneRenderer(
   instance_registry_{&render_instance_registry},
   tex_resolver_{&tex_resolver},
   ssao_pass_{*device_, *rt_pool_} {
-  dir_shadow_map_arr_ = std::make_unique<ShadowMapArray>(device_.Get(), depth_format_, 4096, MAX_CASCADE_COUNT);
+  dir_shadow_map_arr_ = std::make_unique<ShadowMapArray>(device_.Get(), kDepthFormat, 4096, MAX_CASCADE_COUNT);
   dir_shadow_map_arr_->GetTex()->SetDebugName(L"Directional Shadow Map Array");
 
-  pos_shadow_atlas_ = std::make_unique<ShadowAtlas>(device_.Get(), depth_format_, 4096);
+  pos_shadow_atlas_ = std::make_unique<ShadowAtlas>(device_.Get(), kDepthFormat, 4096);
   pos_shadow_atlas_->GetTex()->SetDebugName(L"Positional Shadow Atlas");
-
-  RecreatePipelines();
 
   CreatePerViewConstantBuffers(1);
   CreatePerInstanceConstantBuffers(100);
@@ -310,14 +308,112 @@ SceneRenderer::SceneRenderer(
   }, wand::CpuAccess::kNone, nullptr);
 
   brdf_integration_map_ = device_->CreateTexture(wand::TextureDesc{
-    .dimension = wand::TextureDimension::k2D, .width = brdf_integration_map_size_, .height = brdf_integration_map_size_,
+    .dimension = wand::TextureDimension::k2D, .width = kBrdfIntegrationMapSize, .height = kBrdfIntegrationMapSize,
     .depth_or_array_size = 1, .mip_levels = 1,
-    .format = brdf_integration_map_format_, .sample_count = 1,
+    .format = kBrdfIntegrationMapFormat, .sample_count = 1,
     .component_mapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, .depth_stencil = false, .render_target = true,
     .shader_resource = true, .unordered_access = false
   }, wand::CpuAccess::kNone, std::array{
-    D3D12_CLEAR_VALUE{.Format = brdf_integration_map_format_, .Color = {0.F, 0.F, 0.F, 1.F}}
+    D3D12_CLEAR_VALUE{.Format = kBrdfIntegrationMapFormat, .Color = {0.F, 0.F, 0.F, 1.F}}
   }.data());
+
+  auto constexpr depth_bias_multiplier =
+#ifdef REVERSE_Z
+      -1
+#else
+    1
+#endif
+    ;
+
+  shadow_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
+    .ps = CD3DX12_SHADER_BYTECODE{&g_depth_only_ps_bytes, ARRAYSIZE(g_depth_only_ps_bytes)},
+    .as = CD3DX12_SHADER_BYTECODE{&g_depth_only_as_bytes, ARRAYSIZE(g_depth_only_as_bytes)},
+    .ms = CD3DX12_SHADER_BYTECODE{&g_depth_only_ms_bytes, ARRAYSIZE(g_depth_only_ms_bytes)},
+    .depth_stencil_state = kDepthStencilWrite, .ds_format = kDepthFormat,
+    .rasterizer_state = CD3DX12_RASTERIZER_DESC{
+      D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_BACK, FALSE, depth_bias_multiplier * 1, 0.F, depth_bias_multiplier * 2.5F,
+      TRUE, FALSE, FALSE, 0, D3D12_CONSERVATIVE_RASTERIZATION_MODE_OFF
+    }
+  }, sizeof(DepthOnlyDrawParams) / 4);
+
+  depth_resolve_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
+    .cs = CD3DX12_SHADER_BYTECODE{&g_depth_resolve_cs_bytes, ARRAYSIZE(g_depth_resolve_cs_bytes)}
+  }, sizeof(DepthResolveDrawParams) / 4);
+
+  line_gizmo_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
+    .primitive_topology_type = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE,
+    .vs = CD3DX12_SHADER_BYTECODE{&g_gizmos_line_vs_bytes, ARRAYSIZE(g_gizmos_line_vs_bytes)},
+    .ps = CD3DX12_SHADER_BYTECODE{&g_gizmos_ps_bytes, ARRAYSIZE(g_gizmos_ps_bytes)},
+    .depth_stencil_state = kDepthStencilDisabled,
+    .rt_formats = CD3DX12_RT_FORMAT_ARRAY{D3D12_RT_FORMAT_ARRAY{.RTFormats = {kSdrTargetFormat}, .NumRenderTargets = 1}}
+  }, sizeof(GizmoDrawParams) / 4);
+
+  gbuffer_velocity_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
+    .ps = CD3DX12_SHADER_BYTECODE{&g_gbuffer_velocity_ps_bytes, ARRAYSIZE(g_gbuffer_velocity_ps_bytes)},
+    .as = CD3DX12_SHADER_BYTECODE{&g_gbuffer_velocity_as_bytes, ARRAYSIZE(g_gbuffer_velocity_as_bytes)},
+    .ms = CD3DX12_SHADER_BYTECODE{&g_gbuffer_velocity_ms_bytes, ARRAYSIZE(g_gbuffer_velocity_ms_bytes)},
+    .depth_stencil_state = kDepthStencilWrite, .ds_format = kDepthFormat,
+    .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
+      D3D12_RT_FORMAT_ARRAY{
+        .RTFormats = {kGbuffer0Format, kGbuffer1Format, kGbuffer2Format, kGbuffer3Format, kVelocityFormat},
+        .NumRenderTargets = 5
+      }
+    }
+  }, sizeof(GBufferDrawParams) / 4);
+
+  post_process_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
+    .vs = CD3DX12_SHADER_BYTECODE{&g_post_process_vs_bytes, ARRAYSIZE(g_post_process_vs_bytes)},
+    .ps = CD3DX12_SHADER_BYTECODE{&g_post_process_ps_bytes, ARRAYSIZE(g_post_process_ps_bytes)},
+    .depth_stencil_state = kDepthStencilDisabled,
+    .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
+      D3D12_RT_FORMAT_ARRAY{.RTFormats = {kSdrTargetFormat}, .NumRenderTargets = 1}
+    },
+  }, sizeof(PostProcessDrawParams) / 4);
+
+  taa_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
+    .vs = CD3DX12_SHADER_BYTECODE{&g_taa_resolve_vs_bytes, ARRAYSIZE(g_taa_resolve_vs_bytes)},
+    .ps = CD3DX12_SHADER_BYTECODE{&g_taa_resolve_ps_bytes, ARRAYSIZE(g_taa_resolve_ps_bytes)},
+    .depth_stencil_state = kDepthStencilDisabled,
+    .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
+      D3D12_RT_FORMAT_ARRAY{.RTFormats = {kTaaHistoryFormat}, .NumRenderTargets = 1}
+    }
+  }, sizeof(TaaResolveDrawParams) / 4);
+
+  vtx_skinning_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
+    .cs = CD3DX12_SHADER_BYTECODE{&g_vtx_skinning_cs_bytes, ARRAYSIZE(g_vtx_skinning_cs_bytes)}
+  }, sizeof(VertexSkinningDrawParams) / 4);
+
+  irradiance_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
+    .ps = CD3DX12_SHADER_BYTECODE{&g_irradiance_ps_bytes, ARRAYSIZE(g_irradiance_ps_bytes)},
+    .ms = CD3DX12_SHADER_BYTECODE{&g_irradiance_ms_bytes, ARRAYSIZE(g_irradiance_ms_bytes)},
+    .depth_stencil_state = kDepthStencilDisabled, .rasterizer_state = CD3DX12_RASTERIZER_DESC{
+      D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_FRONT, FALSE, D3D12_DEFAULT_DEPTH_BIAS, D3D12_DEFAULT_DEPTH_BIAS_CLAMP,
+      D3D12_DEFAULT_SLOPE_SCALED_DEPTH_BIAS, TRUE, TRUE, FALSE, 0, {}
+    },
+    .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
+      D3D12_RT_FORMAT_ARRAY{.RTFormats = {kIrradianceMapFormat}, .NumRenderTargets = 1}
+    },
+  }, sizeof(IrradianceDrawParams) / 4);
+
+  envmap_prefilter_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
+    .ps = CD3DX12_SHADER_BYTECODE{&g_envmap_prefilter_ps_bytes, ARRAYSIZE(g_envmap_prefilter_ps_bytes)},
+    .ms = CD3DX12_SHADER_BYTECODE{&g_envmap_prefilter_ms_bytes, ARRAYSIZE(g_envmap_prefilter_ms_bytes)},
+    .depth_stencil_state = kDepthStencilDisabled, .rasterizer_state = CD3DX12_RASTERIZER_DESC{
+      D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_FRONT, FALSE, D3D12_DEFAULT_DEPTH_BIAS, D3D12_DEFAULT_DEPTH_BIAS_CLAMP,
+      D3D12_DEFAULT_SLOPE_SCALED_DEPTH_BIAS, TRUE, TRUE, FALSE, 0, {}
+    },
+    .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
+      D3D12_RT_FORMAT_ARRAY{.RTFormats = {kPrefilteredEnvMapFormat}, .NumRenderTargets = 1}
+    },
+  }, sizeof(EnvmapPrefilterDrawParams) / 4);
+
+  brdf_integration_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
+    .vs = CD3DX12_SHADER_BYTECODE{&g_brdf_integration_vs_bytes, ARRAYSIZE(g_brdf_integration_vs_bytes)},
+    .ps = CD3DX12_SHADER_BYTECODE{&g_brdf_integration_ps_bytes, ARRAYSIZE(g_brdf_integration_ps_bytes)},
+    .depth_stencil_state = kDepthStencilDisabled, .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
+      D3D12_RT_FORMAT_ARRAY{.RTFormats = {kBrdfIntegrationMapFormat}, .NumRenderTargets = 1}
+    },
+  }, 0);
 }
 
 
@@ -392,7 +488,8 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
       continue;
     }
 
-    auto const [render_inst, is_new] = instance_registry_->CreateOrGetStaticInstance(comp->GetId());
+    auto const [render_inst, is_new] = instance_registry_->CreateOrGetStaticInstance(comp->GetId(),
+      frame.GetDeferredReleaseQueue());
     auto& inst_state = render_inst->GetState();
 
     if (is_new || inst_state.src_mesh_id != mesh->GetId() || inst_state.src_mesh_rev != mesh->GetRevision()) {
@@ -403,7 +500,7 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
     auto const geom_batch_local_idx = FindOrAddMeshInPacket(*mesh, frame, cmd, packet);
     // Because we sorted the components by mesh, we can call this function for each component and it will add instances to the same batch.
     AddMeshComponentToPacket(*comp, packet.geom_batches[geom_batch_local_idx], inst_state.prev_frame_transform,
-      frame.GetUploadArena(), cmd, packet);
+      frame.GetUploadArena(), frame.GetDeferredReleaseQueue(), cmd, packet);
 
     inst_state.prev_frame_transform = comp->GetEntity()->GetTransform().GetLocalToWorldMatrix();
   }
@@ -418,17 +515,19 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
       continue;
     }
 
-    auto const [render_inst, is_new] = instance_registry_->CreateOrGetSkinnedInstance(comp->GetId());
+    auto const [render_inst, is_new] = instance_registry_->CreateOrGetSkinnedInstance(comp->GetId(),
+      frame.GetDeferredReleaseQueue());
     auto& inst_state = render_inst->GetState();
 
     if (is_new || inst_state.src_mesh_id != mesh->GetId() || inst_state.src_mesh_rev != mesh->GetRevision()) {
-      SyncSkinnedInstance(*comp, *render_inst);
+      SyncSkinnedInstance(*comp, *render_inst, frame.GetDeferredReleaseQueue());
     }
 
     auto const geom_batch_local_idx = AddMeshToPacket(*mesh, frame, cmd, packet);
     auto& geom_batch = packet.geom_batches[geom_batch_local_idx];
     // Because we created a new batch for this comp, this will add a single instance to that batch.
-    AddMeshComponentToPacket(*comp, geom_batch, inst_state.prev_frame_transform, frame.GetUploadArena(), cmd, packet);
+    AddMeshComponentToPacket(*comp, geom_batch, inst_state.prev_frame_transform, frame.GetUploadArena(),
+      frame.GetDeferredReleaseQueue(), cmd, packet);
 
     auto const inst_local_to_world = comp->GetEntity()->GetTransform().GetLocalToWorldMatrix();
     inst_state.prev_frame_transform = inst_local_to_world;
@@ -458,7 +557,7 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
       packet.buffer_views.emplace_back(render_inst->GetSkinnedPositionBuffer(frame.GetPreviousIndex()));
       prev_skinned_pos_buf_local_idx = static_cast<unsigned>(packet.buffer_views.size() - 1);
     } else {
-      prev_skinned_pos_buf_local_idx = frame_packet_invalid_idx;
+      prev_skinned_pos_buf_local_idx = kFramePacketInvalidIdx;
     }
 
     packet.buffer_views.emplace_back(render_inst->GetSkinnedNormalBuffer(frame.GetIndex()));
@@ -614,16 +713,17 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
       packet.env_rotation = env_comp->GetEntity()->GetTransform().GetWorldRotation();
 
       if (auto const cubemap{env_comp->GetSkybox().Observe()}) {
-        packet.skybox_cubemap = tex_resolver_->Resolve(*cubemap, frame.GetUploadArena(), cmd);
+        packet.skybox_cubemap = tex_resolver_->Resolve(*cubemap, frame.GetUploadArena(),
+          frame.GetDeferredReleaseQueue(), cmd);
 
         if (packet.skybox_cubemap) {
           auto& lighting = env_lighting_cache_[MakeObserver<wand::Texture const>(packet.skybox_cubemap.get())];
 
           if (!lighting.irradiance_map) {
             lighting.source = packet.skybox_cubemap;
-            lighting.irradiance_map = CreateIblCubemap(*device_, irradiance_map_format_, irradiance_map_size_, 1);
-            lighting.prefiltered_env_map = CreateIblCubemap(*device_, prefiltered_env_map_format_,
-              prefiltered_env_map_size_, 0);
+            lighting.irradiance_map = CreateIblCubemap(*device_, kIrradianceMapFormat, kIrradianceMapSize, 1);
+            lighting.prefiltered_env_map = CreateIblCubemap(*device_, kPrefilteredEnvMapFormat,
+              kPrefilteredEnvMapSize, 0);
             packet.draw_irradiance_map = true;
             packet.draw_prefiltered_env_map = true;
           }
@@ -641,22 +741,6 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
   // Passes
 
   ssao_pass_.ExtractFrame(packet.ssao_data, ssao_params_);
-
-  // Copy used PSOs
-
-  packet.shadow_pso = shadow_pso_;
-  packet.gbuffer_velocity_pso = gbuffer_velocity_pso_;
-  packet.depth_resolve_pso = depth_resolve_pso_;
-  packet.line_gizmo_pso = line_gizmo_pso_;
-  packet.deferred_lighting_pso = deferred_lighting_pso_;
-  packet.post_process_pso = post_process_pso_;
-  packet.skybox_pso = skybox_pso_;
-  packet.ssr_compose_pso = ssr_compose_pso_;
-  packet.ssr_pso = ssr_pso_;
-  packet.taa_resolve_pso = taa_pso_;
-  packet.vtx_skinning_pso = vtx_skinning_pso_;
-  packet.irradiance_pso = irradiance_pso_;
-  packet.envmap_prefilter_pso = envmap_prefilter_pso_;
 
   cmd.End();
   frame.EnqueueCommandList(cmd);
@@ -712,7 +796,8 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
   auto& camera_lighting_data_buf = camera_lighting_data_bufs_[frame.GetIndex()];
 
   if (!frame_packet.cam_data.empty()) {
-    EnsureCameraLightingBufferCapacity(*device_, camera_lighting_data_buf, frame_packet.cam_data.size());
+    EnsureCameraLightingBufferCapacity(*device_, frame.GetDeferredReleaseQueue(), camera_lighting_data_buf,
+      frame_packet.cam_data.size());
   }
 
   prepared_data_.cam_data.clear();
@@ -780,7 +865,7 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
     // Jitter is defined to be in NDC [-1, 1]
     // We store this in the cam data so that we can use it in the next frame
     cam_data.jitter_ndc = [this, &frame, transient_rt_width, transient_rt_height] {
-      auto const jitter_idx{frame.GetNumber() % taa_subpixel_sample_count_};
+      auto const jitter_idx{frame.GetNumber() % kTaaSubpixelSampleCount};
 
       if constexpr (true) {
         auto const [r2_x, r2_y]{R2Sequence2d(jitter_idx)};
@@ -948,6 +1033,10 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
     gpu_init_upload_work_recorded_ = true;
   }
 
+  if (frame_packet.color_buffer_format != pso_color_format_) {
+    RecreateColorTargetPipelines(frame.GetDeferredReleaseQueue(), frame_packet.color_buffer_format);
+  }
+
   cmd.End();
   frame.EnqueueCommandList(cmd);
 }
@@ -975,7 +1064,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
   });
 
   if (!frame_packet.skinning_data.empty()) {
-    prepass_cmd.SetPipelineState(*frame_packet.vtx_skinning_pso);
+    prepass_cmd.SetPipelineState(*vtx_skinning_pso_);
   }
 
   for (auto& [geom_batch_local_idx, original_vertex_buf_local_idx, original_normal_buf_local_idx,
@@ -1018,7 +1107,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
       0, 0, static_cast<LONG>(irradiance_map_desc.width), static_cast<LONG>(irradiance_map_desc.height)
     };
 
-    prepass_cmd.SetPipelineState(*frame_packet.irradiance_pso);
+    prepass_cmd.SetPipelineState(*irradiance_pso_);
     prepass_cmd.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     prepass_cmd.SetRenderTargets(std::array{frame_packet.irradiance_map.get()}, nullptr);
     prepass_cmd.SetViewports(std::span{static_cast<D3D12_VIEWPORT const*>(&irradiance_viewport), 1});
@@ -1055,7 +1144,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
   }
 
   if (frame_packet.draw_prefiltered_env_map) {
-    prepass_cmd.SetPipelineState(*frame_packet.envmap_prefilter_pso);
+    prepass_cmd.SetPipelineState(*envmap_prefilter_pso_);
     prepass_cmd.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     auto const& cube_geom = frame_packet.geom_batches[frame_packet.cube_geom_local_idx];
     prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, meshlet_buf_idx),
@@ -1144,37 +1233,37 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     // Allocate render targets
 
     RenderTarget::Desc const depth_rt_desc{
-      target_rt_width, target_rt_height, std::nullopt, depth_format_, 1, L"Camera Depth RenderTarget", false,
+      target_rt_width, target_rt_height, std::nullopt, kDepthFormat, 1, L"Camera Depth RenderTarget", false,
       {0.0f, 0.0f, 0.0f, 0.0f}, DEPTH_CLEAR_VALUE
     };
 
     RenderTarget::Desc const depth_sample_rt_desc{
-      target_rt_width, target_rt_height, std::nullopt, depth_format_, 1, L"Camera Depth Sample RenderTarget", false,
+      target_rt_width, target_rt_height, std::nullopt, kDepthFormat, 1, L"Camera Depth Sample RenderTarget", false,
       {0.0f, 0.0f, 0.0f, 0.0f}, DEPTH_CLEAR_VALUE
     };
 
     RenderTarget::Desc const gbuffer0_rt_desc{
-      transient_rt_width, transient_rt_height, gbuffer0_format_, std::nullopt, 1,
+      transient_rt_width, transient_rt_height, kGbuffer0Format, std::nullopt, 1,
       L"Camera GBuffer0 RenderTarget", false, {0.0f, 0.0f, 0.0f, 0.0f}
     };
 
     RenderTarget::Desc const gbuffer1_rt_desc{
-      transient_rt_width, transient_rt_height, gbuffer1_format_, std::nullopt, 1,
+      transient_rt_width, transient_rt_height, kGbuffer1Format, std::nullopt, 1,
       L"Camera GBuffer1 RenderTarget", false, {0.0f, 0.0f, 0.0f, 0.0f}
     };
 
     RenderTarget::Desc const gbuffer2_rt_desc{
-      transient_rt_width, transient_rt_height, gbuffer2_format_, std::nullopt, 1,
+      transient_rt_width, transient_rt_height, kGbuffer2Format, std::nullopt, 1,
       L"Camera GBuffer2 RenderTarget", false, {0.0f, 0.0f, 0.0f, 0.0f}
     };
 
     RenderTarget::Desc const gbuffer3_rt_desc{
-      transient_rt_width, transient_rt_height, gbuffer3_format_, std::nullopt, 1,
+      transient_rt_width, transient_rt_height, kGbuffer3Format, std::nullopt, 1,
       L"Camera GBuffer3 RenderTarget", false, {0.0f, 0.0f, 0.0f, 0.0f}
     };
 
     RenderTarget::Desc const velocity_rt_desc{
-      transient_rt_width, transient_rt_height, velocity_format_, std::nullopt, 1,
+      transient_rt_width, transient_rt_height, kVelocityFormat, std::nullopt, 1,
       L"Camera Velocity RenderTarget", true, {0.0f, 0.0f, 0.0f, 0.0f}
     };
 
@@ -1227,7 +1316,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // GBuffer and velocity pass
 
-    cam_cmd.SetPipelineState(*frame_packet.gbuffer_velocity_pso);
+    cam_cmd.SetPipelineState(*gbuffer_velocity_pso_);
 
     std::array<wand::Texture const*, 5> const gbuffer_velocity_textures{
       gbuffer0_rt->GetColorTex().get(), gbuffer1_rt->GetColorTex().get(), gbuffer2_rt->GetColorTex().get(),
@@ -1273,9 +1362,9 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
         *frame_packet.buffer_views[geom_batch.cull_data_buf_local_idx]);
       cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, idx32), geom_batch.idx32);
 
-      if (geom_batch.skinning_data_local_idx != frame_packet_invalid_idx) {
+      if (geom_batch.skinning_data_local_idx != kFramePacketInvalidIdx) {
         if (auto const& skinning_data = frame_packet.skinning_data[geom_batch.skinning_data_local_idx];
-          skinning_data.prev_frame_vertex_buf_local_idx != frame_packet_invalid_idx) {
+          skinning_data.prev_frame_vertex_buf_local_idx != kFramePacketInvalidIdx) {
           cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, prev_frame_pos_buf_idx),
             *frame_packet.buffer_views[skinning_data.prev_frame_vertex_buf_local_idx]);
         } else {
@@ -1297,7 +1386,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
         auto& per_inst_cb{AcquirePerInstanceConstantBuffer(frame_idx)};
         SetPerInstanceConstants(per_inst_cb, instance.local_to_world_mtx, cam_view.view_mtx, cam_view.proj_mtx,
           instance.prev_local_to_world_mtx, instance.max_abs_scaling,
-          geom_batch.skinning_data_local_idx != frame_packet_invalid_idx);
+          geom_batch.skinning_data_local_idx != kFramePacketInvalidIdx);
         cam_cmd.SetConstantBuffer(WAND_PARAM(GBufferDrawParams, per_inst_cb_idx),
           *per_inst_cb.GetBufferView());
 
@@ -1305,7 +1394,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
           auto const inst_mtl_local_idx = instance.first_mtl + mtl_group.mtl_slot;
           auto const& mtl_buf_local_idx{frame_packet.instance_materials[inst_mtl_local_idx]};
 
-          if (mtl_buf_local_idx == frame_packet_invalid_idx) {
+          if (mtl_buf_local_idx == kFramePacketInvalidIdx) {
             continue;
           }
 
@@ -1344,7 +1433,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // Deferred lighting pass
 
-    cam_cmd.SetPipelineState(*frame_packet.deferred_lighting_pso);
+    cam_cmd.SetPipelineState(*deferred_lighting_pso_);
     cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer0_idx),
       *gbuffer0_rt->GetColorTex());
     cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer1_idx),
@@ -1430,7 +1519,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // SSR pass
     if (frame_packet.ssr_enabled) {
-      cam_cmd.SetPipelineState(*frame_packet.ssr_pso);
+      cam_cmd.SetPipelineState(*ssr_pso_);
       cam_cmd.SetShaderResource(WAND_PARAM(SsrDrawParams, depth_tex_idx),
         *depth_sample_rt->GetDepthStencilTex());
       cam_cmd.SetShaderResource(WAND_PARAM(SsrDrawParams, lit_scene_tex_idx), *color_hdr_rt->GetColorTex());
@@ -1464,7 +1553,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
       cam_cmd.DrawInstanced(3, 1, 0, 0);
 
-      cam_cmd.SetPipelineState(*frame_packet.ssr_compose_pso);
+      cam_cmd.SetPipelineState(*ssr_compose_pso_);
       cam_cmd.SetShaderResource(WAND_PARAM(SsrComposeDrawParams, ssr_tex_idx),
         *ssr_rt->GetColorTex());
       cam_cmd.SetShaderResource(WAND_PARAM(SsrComposeDrawParams, lit_scene_tex_idx),
@@ -1490,7 +1579,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // Skybox pass
     if (frame_packet.skybox_cubemap) {
-      cam_cmd.SetPipelineState(*frame_packet.skybox_pso);
+      cam_cmd.SetPipelineState(*skybox_pso_);
       cam_cmd.SetRenderTargets(std::span{
         std::array{static_cast<wand::Texture const*>(color_hdr_rt->GetColorTex().get())}.data(), 1
       }, depth_rt->GetDepthStencilTex().get());
@@ -1530,7 +1619,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
         .color_clear_value = std::array{0.0f, 0.0f, 0.0f, 1.0f}
       }, frame);
 
-      cam_cmd.SetPipelineState(*frame_packet.taa_resolve_pso);
+      cam_cmd.SetPipelineState(*taa_pso_);
       cam_cmd.SetRenderTargets(std::array{static_cast<wand::Texture const*>(taa_rt->GetColorTex().get())}, nullptr);
 
       cam_cmd.SetShaderResource(WAND_PARAM(TaaResolveDrawParams, color_tex_idx),
@@ -1562,7 +1651,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     cam_cmd.SetViewports(std::span{&cam_view.viewport, 1});
     cam_cmd.SetScissorRects(std::span{&cam_view.scissor, 1});
 
-    cam_cmd.SetPipelineState(*frame_packet.post_process_pso);
+    cam_cmd.SetPipelineState(*post_process_pso_);
     cam_cmd.SetShaderResource(WAND_PARAM(PostProcessDrawParams, in_tex_idx), *post_process_input_tex);
     cam_cmd.SetPipelineParameter(WAND_PARAM(PostProcessDrawParams, inv_gamma),
       frame_packet.inv_gamma);
@@ -1575,7 +1664,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     // Gizmo pass
 
     if (frame_packet.gizmo_data.line_count > 0) {
-      cam_cmd.SetPipelineState(*frame_packet.line_gizmo_pso);
+      cam_cmd.SetPipelineState(*line_gizmo_pso_);
       cam_cmd.SetShaderResource(WAND_PARAM(GizmoDrawParams, vertex_buf_idx),
         *line_gizmo_vertex_data_buffers_[frame_idx].GetBufferView());
       cam_cmd.SetShaderResource(WAND_PARAM(GizmoDrawParams, color_buf_idx),
@@ -1602,13 +1691,12 @@ auto SceneRenderer::DrawLineAtNextRender(Vector3 const& from, Vector3 const& to,
 
 
 auto SceneRenderer::IsUsingPreciseColorFormat() const noexcept -> bool {
-  return color_buffer_format_ == precise_color_buffer_format_;
+  return color_buffer_format_ == kPreciseColorBufferFormat;
 }
 
 
 auto SceneRenderer::SetUsePreciseColorFormat(bool const precise) noexcept -> void {
-  color_buffer_format_ = precise ? precise_color_buffer_format_ : imprecise_color_buffer_format_;
-  RecreatePipelines();
+  color_buffer_format_ = precise ? kPreciseColorBufferFormat : kStandardColorBufferFormat;
 }
 
 
@@ -1769,7 +1857,7 @@ auto SceneRenderer::AddMeshToPacket(
   wand::CommandList& cmd,
   ExtractedFrameData& packet
 ) const -> std::uint32_t {
-  auto const [render_mesh, is_new] = resource_registry_->CreateOrGetMesh(mesh.GetId());
+  auto const [render_mesh, is_new] = resource_registry_->CreateOrGetMesh(mesh.GetId(), frame.GetDeferredReleaseQueue());
 
   if (is_new || mesh.GetRevision() != render_mesh->GetRevision()) {
     SyncMesh(mesh, *render_mesh, frame, cmd);
@@ -1789,12 +1877,12 @@ auto SceneRenderer::AddMeshToPacket(
   auto const& bone_weight_buf = render_mesh->GetBoneWeightBuffer();
   auto const bone_weight_buf_local_idx = bone_weight_buf
                                            ? FindOrAddBufferViewInPacket(bone_weight_buf, packet)
-                                           : frame_packet_invalid_idx;
+                                           : kFramePacketInvalidIdx;
 
   auto const& bone_idx_buf = render_mesh->GetBoneIndexBuffer();
   auto const bone_idx_buf_local_idx = bone_idx_buf
                                         ? FindOrAddBufferViewInPacket(bone_idx_buf, packet)
-                                        : frame_packet_invalid_idx;
+                                        : kFramePacketInvalidIdx;
 
   auto const mtl_slots = mesh.GetMaterialSlots();
   auto const submeshes = mesh.GetSubmeshes();
@@ -1826,7 +1914,7 @@ auto SceneRenderer::AddMeshToPacket(
   packet.geom_batches.emplace_back(pos_buf_local_idx, norm_buf_local_idx, tan_buf_local_idx, uv_buf_local_idx,
     bone_weight_buf_local_idx, bone_idx_buf_local_idx, meshlet_buf_local_idx, vtx_idx_buf_local_idx,
     prim_idx_buf_local_idx, cull_data_buf_local_idx, first_mtl_group, mtl_group_count,
-    static_cast<unsigned>(packet.instance_data.size()), 0u, frame_packet_invalid_idx,
+    static_cast<unsigned>(packet.instance_data.size()), 0u, kFramePacketInvalidIdx,
     mesh.GetBounds(), static_cast<unsigned>(mesh.GetVertexCount()), mesh.GetId(), mesh.Has32BitVertexIndices());
 
   return ret;
@@ -1853,6 +1941,7 @@ auto SceneRenderer::AddMeshComponentToPacket(
   GeometryBatch& geom_batch,
   Matrix4 const& prev_local_to_world_mtx,
   UploadArena& upload_arena,
+  DeferredReleaseQueue& release_queue,
   wand::CommandList& cmd,
   ExtractedFrameData& packet
 ) const -> void {
@@ -1864,7 +1953,7 @@ auto SceneRenderer::AddMeshComponentToPacket(
     auto const mtl = mtl_ref.Observe();
 
     if (!mtl) {
-      packet.instance_materials.emplace_back(frame_packet_invalid_idx);
+      packet.instance_materials.emplace_back(kFramePacketInvalidIdx);
       continue;
     }
 
@@ -1888,7 +1977,7 @@ auto SceneRenderer::AddMeshComponentToPacket(
         continue;
       }
 
-      auto const gpu_tex = tex_resolver_->Resolve(*tex, upload_arena, cmd);
+      auto const gpu_tex = tex_resolver_->Resolve(*tex, upload_arena, release_queue, cmd);
 
       resolved.obj_ids[i] = tex->GetId();
       resolved.srv_indices[i] = gpu_tex->GetShaderResource();
@@ -1898,7 +1987,7 @@ auto SceneRenderer::AddMeshComponentToPacket(
       std::ignore = FindOrAddTextureInPacket(gpu_tex, packet);
     }
 
-    auto const [render_mtl, is_new] = resource_registry_->CreateOrGetMaterial(mtl->GetId());
+    auto const [render_mtl, is_new] = resource_registry_->CreateOrGetMaterial(mtl->GetId(), release_queue);
 
     if (is_new || mtl->GetRevision() != render_mtl->GetRevision() || resolved.obj_ids != render_mtl->GetTextureIds()) {
       SyncMaterial(*mtl, resolved, *render_mtl, upload_arena, cmd);
@@ -1980,8 +2069,9 @@ auto SceneRenderer::SyncMesh(
   auto const mesh_data = mesh.GetData();
   assert(mesh_data);
 
-  render_mesh.Init(*device_, mesh_data->positions.size(), mesh_data->meshlets.size(), mesh_data->vertex_indices.size(),
-    mesh_data->triangle_indices.size(), mesh_data->cull_data.size(), !mesh_data->bone_weights.empty());
+  render_mesh.Init(*device_, frame.GetDeferredReleaseQueue(), mesh_data->positions.size(), mesh_data->meshlets.size(),
+    mesh_data->vertex_indices.size(), mesh_data->triangle_indices.size(), mesh_data->cull_data.size(),
+    !mesh_data->bone_weights.empty());
 
   auto const to_vec4{
     [](std::span<Vector3 const> const vectors, float const component4,
@@ -2060,13 +2150,16 @@ auto SceneRenderer::SyncStaticInstance(StaticMeshComponent const& comp, StaticRe
 }
 
 
-auto SceneRenderer::SyncSkinnedInstance(SkinnedMeshComponent const& comp,
-                                        SkinnedRenderMeshInstance& inst) const -> void {
+auto SceneRenderer::SyncSkinnedInstance(
+  SkinnedMeshComponent const& comp,
+  SkinnedRenderMeshInstance& inst,
+  DeferredReleaseQueue& release_queue
+) const -> void {
   auto const mesh = comp.GetMesh();
   assert(mesh);
 
   if (mesh->GetVertexCount() > inst.GetVertexCapacity() || mesh->GetBones().size() > inst.GetBoneCapacity()) {
-    inst.Init(*device_, mesh->GetVertexCount(), mesh->GetBones().size());
+    inst.Init(*device_, release_queue, mesh->GetVertexCount(), mesh->GetBones().size());
   }
 
   inst.InvalidateSkinningHistory();
@@ -2639,6 +2732,7 @@ auto SceneRenderer::AllocatePositionalShadows(
 
 auto SceneRenderer::EnsureCameraLightingBufferCapacity(
   wand::GraphicsDevice& device,
+  DeferredReleaseQueue& release_queue,
   CameraLightingDataBuffer& storage,
   std::size_t const required_count
 ) -> void {
@@ -2678,6 +2772,7 @@ auto SceneRenderer::EnsureCameraLightingBufferCapacity(
     }, new_buffer));
   }
 
+  release_queue.Release(storage.buf);
   storage.buf = std::move(new_buffer);
   storage.cbvs = std::move(new_cbvs);
 }
@@ -2690,7 +2785,7 @@ auto SceneRenderer::RecordDirectionalShadows(
   std::span<PreparedView const> const views,
   wand::CommandList& cmd
 ) -> void {
-  cmd.SetPipelineState(*frame_packet.shadow_pso);
+  cmd.SetPipelineState(*shadow_pso_);
   cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, samp_idx), samp_af16_wrap_.Get());
   cmd.SetRenderTargets({}, dir_shadow_map_arr_->GetTex().get());
   cmd.ClearDepthStencil(*dir_shadow_map_arr_->GetTex(), D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR_VALUE, 0, {});
@@ -2709,7 +2804,7 @@ auto SceneRenderer::RecordPositionalShadows(
   std::span<PreparedView const> const views,
   wand::CommandList& cmd
 ) -> void {
-  cmd.SetPipelineState(*frame_packet.shadow_pso);
+  cmd.SetPipelineState(*shadow_pso_);
   cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, samp_idx), samp_af16_wrap_.Get());
   cmd.SetRenderTargets({}, pos_shadow_atlas_->GetTex().get());
   cmd.ClearDepthStencil(*pos_shadow_atlas_->GetTex(), D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR_VALUE, 0, {});
@@ -2795,185 +2890,50 @@ auto SceneRenderer::SetPerInstanceConstants(
 }
 
 
-auto SceneRenderer::RecreatePipelines() -> void {
-  CD3DX12_DEPTH_STENCIL_DESC1 const depth_stencil_write{
-    TRUE, D3D12_DEPTH_WRITE_MASK_ALL,
-#ifdef REVERSE_Z
-    D3D12_COMPARISON_FUNC_GREATER_EQUAL,
-#else
-    D3D12_COMPARISON_FUNC_LESS_EQUAL,
-#endif
-    FALSE, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, FALSE
-  };
-
-  CD3DX12_DEPTH_STENCIL_DESC1 const depth_stencil_read_not_equal{
-    TRUE, D3D12_DEPTH_WRITE_MASK_ZERO, D3D12_COMPARISON_FUNC_NOT_EQUAL, FALSE, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-    FALSE
-  };
-
-  CD3DX12_DEPTH_STENCIL_DESC1 const depth_stencil_disabled{
-    FALSE, D3D12_DEPTH_WRITE_MASK_ZERO, D3D12_COMPARISON_FUNC_NONE, FALSE, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, FALSE
-  };
-
-  auto constexpr depth_bias_multiplier{
-#ifdef REVERSE_Z
-    -1
-#else
-    1
-#endif
-  };
-
-  CD3DX12_RASTERIZER_DESC const shadow_rasterizer_desc{
-    D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_BACK, FALSE, depth_bias_multiplier * 1, 0.F, depth_bias_multiplier * 2.5F,
-    TRUE, FALSE, FALSE, 0, D3D12_CONSERVATIVE_RASTERIZATION_MODE_OFF
-  };
-
-  CD3DX12_RASTERIZER_DESC const skybox_rasterizer_desc{
-    D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_FRONT, FALSE, D3D12_DEFAULT_DEPTH_BIAS, D3D12_DEFAULT_DEPTH_BIAS_CLAMP,
-    D3D12_DEFAULT_SLOPE_SCALED_DEPTH_BIAS, TRUE, TRUE, FALSE, 0, {}
-  };
-
-  CD3DX12_RT_FORMAT_ARRAY const render_target_format{
-    D3D12_RT_FORMAT_ARRAY{.RTFormats = {render_target_format_}, .NumRenderTargets = 1}
-  };
+auto SceneRenderer::RecreateColorTargetPipelines(DeferredReleaseQueue& release_queue,
+                                                 DXGI_FORMAT const color_buffer_format) -> void {
   CD3DX12_RT_FORMAT_ARRAY const color_format{
-    D3D12_RT_FORMAT_ARRAY{.RTFormats = {color_buffer_format_}, .NumRenderTargets = 1}
-  };
-  CD3DX12_RT_FORMAT_ARRAY const gbuffer_velocity_format{
-    D3D12_RT_FORMAT_ARRAY{
-      .RTFormats = {gbuffer0_format_, gbuffer1_format_, gbuffer2_format_, gbuffer3_format_, velocity_format_},
-      .NumRenderTargets = 5
-    }
+    D3D12_RT_FORMAT_ARRAY{.RTFormats = {color_buffer_format}, .NumRenderTargets = 1}
   };
 
-  wand::PipelineDesc const shadow_pso_desc{
-    .ps = CD3DX12_SHADER_BYTECODE{&g_depth_only_ps_bytes, ARRAYSIZE(g_depth_only_ps_bytes)},
-    .as = CD3DX12_SHADER_BYTECODE{&g_depth_only_as_bytes, ARRAYSIZE(g_depth_only_as_bytes)},
-    .ms = CD3DX12_SHADER_BYTECODE{&g_depth_only_ms_bytes, ARRAYSIZE(g_depth_only_ms_bytes)},
-    .depth_stencil_state = depth_stencil_write, .ds_format = depth_format_,
-    .rasterizer_state = shadow_rasterizer_desc
-  };
-
-  shadow_pso_ = device_->CreatePipelineState(shadow_pso_desc, sizeof(DepthOnlyDrawParams) / 4);
-
-  wand::PipelineDesc const depth_resolve_pso_desc{
-    .cs = CD3DX12_SHADER_BYTECODE{&g_depth_resolve_cs_bytes, ARRAYSIZE(g_depth_resolve_cs_bytes)}
-  };
-
-  depth_resolve_pso_ = device_->CreatePipelineState(depth_resolve_pso_desc, sizeof(DepthResolveDrawParams) / 4);
-
-  wand::PipelineDesc const line_gizmo_pso_desc{
-    .primitive_topology_type = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE,
-    .vs = CD3DX12_SHADER_BYTECODE{&g_gizmos_line_vs_bytes, ARRAYSIZE(g_gizmos_line_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_gizmos_ps_bytes, ARRAYSIZE(g_gizmos_ps_bytes)},
-    .depth_stencil_state = depth_stencil_disabled, .rt_formats = render_target_format
-  };
-
-  line_gizmo_pso_ = device_->CreatePipelineState(line_gizmo_pso_desc, sizeof(GizmoDrawParams) / 4);
-
-
-  wand::PipelineDesc const gbuffer_velocity_pso_desc{
-    .ps = CD3DX12_SHADER_BYTECODE{&g_gbuffer_velocity_ps_bytes, ARRAYSIZE(g_gbuffer_velocity_ps_bytes)},
-    .as = CD3DX12_SHADER_BYTECODE{&g_gbuffer_velocity_as_bytes, ARRAYSIZE(g_gbuffer_velocity_as_bytes)},
-    .ms = CD3DX12_SHADER_BYTECODE{&g_gbuffer_velocity_ms_bytes, ARRAYSIZE(g_gbuffer_velocity_ms_bytes)},
-    .depth_stencil_state = depth_stencil_write, .ds_format = depth_format_,
-    .rt_formats = gbuffer_velocity_format
-  };
-  gbuffer_velocity_pso_ = device_->CreatePipelineState(gbuffer_velocity_pso_desc, sizeof(GBufferDrawParams) / 4);
-
-  wand::PipelineDesc const deferred_lighting_pso_desc{
+  release_queue.Release(deferred_lighting_pso_);
+  deferred_lighting_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
     .vs = CD3DX12_SHADER_BYTECODE{&g_deferred_lighting_vs_bytes, ARRAYSIZE(g_deferred_lighting_vs_bytes)},
     .ps = CD3DX12_SHADER_BYTECODE{&g_deferred_lighting_ps_bytes, ARRAYSIZE(g_deferred_lighting_ps_bytes)},
-    .depth_stencil_state = depth_stencil_read_not_equal, .ds_format = depth_format_, .rt_formats = color_format
-  };
+    .depth_stencil_state = kDepthStencilReadNotEqual, .ds_format = kDepthFormat, .rt_formats = color_format
+  }, sizeof(DeferredLightingDrawParams) / 4);
 
-  deferred_lighting_pso_ = device_->CreatePipelineState(deferred_lighting_pso_desc,
-    sizeof(DeferredLightingDrawParams) / 4);
 
-  wand::PipelineDesc const post_process_pso_desc{
-    .vs = CD3DX12_SHADER_BYTECODE{&g_post_process_vs_bytes, ARRAYSIZE(g_post_process_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_post_process_ps_bytes, ARRAYSIZE(g_post_process_ps_bytes)},
-    .depth_stencil_state = depth_stencil_disabled, .rt_formats = render_target_format,
-  };
-
-  post_process_pso_ = device_->CreatePipelineState(post_process_pso_desc, sizeof(PostProcessDrawParams) / 4);
-
-  wand::PipelineDesc const skybox_pso_desc{
+  release_queue.Release(skybox_pso_);
+  skybox_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
     .ps = CD3DX12_SHADER_BYTECODE{&g_skybox_ps_bytes, ARRAYSIZE(g_skybox_ps_bytes)},
     .ms = CD3DX12_SHADER_BYTECODE{&g_skybox_ms_bytes, ARRAYSIZE(g_skybox_ms_bytes)},
-    .depth_stencil_state = depth_stencil_write, .ds_format = depth_format_, .rasterizer_state = skybox_rasterizer_desc,
+    .depth_stencil_state = kDepthStencilWrite, .ds_format = kDepthFormat,
+    .rasterizer_state = CD3DX12_RASTERIZER_DESC{
+      D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_FRONT, FALSE, D3D12_DEFAULT_DEPTH_BIAS, D3D12_DEFAULT_DEPTH_BIAS_CLAMP,
+      D3D12_DEFAULT_SLOPE_SCALED_DEPTH_BIAS, TRUE, TRUE, FALSE, 0, {}
+    },
     .rt_formats = color_format
-  };
-  skybox_pso_ = device_->CreatePipelineState(skybox_pso_desc, sizeof(SkyboxDrawParams) / 4);
+  }, sizeof(SkyboxDrawParams) / 4);
 
-  wand::PipelineDesc const ssr_compose_pso_desc{
+
+  release_queue.Release(ssr_compose_pso_);
+  ssr_compose_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
     .vs = CD3DX12_SHADER_BYTECODE{&g_ssr_vs_bytes, ARRAYSIZE(g_ssr_vs_bytes)},
     .ps = CD3DX12_SHADER_BYTECODE{&g_ssr_compose_ps_bytes, ARRAYSIZE(g_ssr_compose_ps_bytes)},
-    .depth_stencil_state = depth_stencil_disabled, .rt_formats = color_format
-  };
+    .depth_stencil_state = kDepthStencilDisabled, .rt_formats = color_format
+  }, sizeof(SsrComposeDrawParams) / 4);
 
-  ssr_compose_pso_ = device_->CreatePipelineState(ssr_compose_pso_desc, sizeof(SsrComposeDrawParams) / 4);
 
-  wand::PipelineDesc const ssr_pso_desc{
+  release_queue.Release(ssr_pso_);
+  ssr_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
     .vs = CD3DX12_SHADER_BYTECODE{&g_ssr_vs_bytes, ARRAYSIZE(g_ssr_vs_bytes)},
     .ps = CD3DX12_SHADER_BYTECODE{&g_ssr_ps_bytes, ARRAYSIZE(g_ssr_ps_bytes)},
-    .depth_stencil_state = depth_stencil_read_not_equal, .ds_format = depth_format_,
+    .depth_stencil_state = kDepthStencilReadNotEqual, .ds_format = kDepthFormat,
     .rt_formats = color_format
-  };
+  }, sizeof(SsrDrawParams) / 4);
 
-  ssr_pso_ = device_->CreatePipelineState(ssr_pso_desc, sizeof(SsrDrawParams) / 4);
-
-  wand::PipelineDesc const taa_resolve_pso_desc{
-    .vs = CD3DX12_SHADER_BYTECODE{&g_taa_resolve_vs_bytes, ARRAYSIZE(g_taa_resolve_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_taa_resolve_ps_bytes, ARRAYSIZE(g_taa_resolve_ps_bytes)},
-    .depth_stencil_state = depth_stencil_disabled,
-    .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
-      D3D12_RT_FORMAT_ARRAY{.RTFormats = {kTaaHistoryFormat}, .NumRenderTargets = 1}
-    }
-  };
-
-  taa_pso_ = device_->CreatePipelineState(taa_resolve_pso_desc, sizeof(TaaResolveDrawParams) / 4);
-
-  wand::PipelineDesc const vtx_skinning_pso_desc{
-    .cs = CD3DX12_SHADER_BYTECODE{&g_vtx_skinning_cs_bytes, ARRAYSIZE(g_vtx_skinning_cs_bytes)}
-  };
-
-  vtx_skinning_pso_ = device_->CreatePipelineState(vtx_skinning_pso_desc, sizeof(VertexSkinningDrawParams) / 4);
-
-  wand::PipelineDesc const irradiance_pso_desc{
-    .ps = CD3DX12_SHADER_BYTECODE{&g_irradiance_ps_bytes, ARRAYSIZE(g_irradiance_ps_bytes)},
-    .ms = CD3DX12_SHADER_BYTECODE{&g_irradiance_ms_bytes, ARRAYSIZE(g_irradiance_ms_bytes)},
-    .depth_stencil_state = depth_stencil_disabled, .rasterizer_state = skybox_rasterizer_desc,
-    .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
-      D3D12_RT_FORMAT_ARRAY{.RTFormats = {irradiance_map_format_}, .NumRenderTargets = 1}
-    },
-  };
-
-  irradiance_pso_ = device_->CreatePipelineState(irradiance_pso_desc, sizeof(IrradianceDrawParams) / 4);
-
-  wand::PipelineDesc const envmap_prefilter_pso_desc{
-    .ps = CD3DX12_SHADER_BYTECODE{&g_envmap_prefilter_ps_bytes, ARRAYSIZE(g_envmap_prefilter_ps_bytes)},
-    .ms = CD3DX12_SHADER_BYTECODE{&g_envmap_prefilter_ms_bytes, ARRAYSIZE(g_envmap_prefilter_ms_bytes)},
-    .depth_stencil_state = depth_stencil_disabled, .rasterizer_state = skybox_rasterizer_desc,
-    .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
-      D3D12_RT_FORMAT_ARRAY{.RTFormats = {prefiltered_env_map_format_}, .NumRenderTargets = 1}
-    },
-  };
-
-  envmap_prefilter_pso_ = device_->
-    CreatePipelineState(envmap_prefilter_pso_desc, sizeof(EnvmapPrefilterDrawParams) / 4);
-
-  wand::PipelineDesc const brdf_integration_pso_desc{
-    .vs = CD3DX12_SHADER_BYTECODE{&g_brdf_integration_vs_bytes, ARRAYSIZE(g_brdf_integration_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_brdf_integration_ps_bytes, ARRAYSIZE(g_brdf_integration_ps_bytes)},
-    .depth_stencil_state = depth_stencil_disabled, .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
-      D3D12_RT_FORMAT_ARRAY{.RTFormats = {brdf_integration_map_format_}, .NumRenderTargets = 1}
-    },
-  };
-
-  brdf_integration_pso_ = device_->CreatePipelineState(brdf_integration_pso_desc, 0);
-
-  ssao_pass_.RecreatePipelines();
+  pso_color_format_ = color_buffer_format;
 }
 
 
@@ -3055,11 +3015,11 @@ auto SceneRenderer::RecordGpuInitWork(RenderFrame& frame) const -> void {
   // Draw BRDF integration map
 
   D3D12_VIEWPORT const brdf_integration_viewport{
-    0.F, 0.F, static_cast<FLOAT>(brdf_integration_map_size_), static_cast<FLOAT>(brdf_integration_map_size_), 0.F, 1.F
+    0.F, 0.F, static_cast<FLOAT>(kBrdfIntegrationMapSize), static_cast<FLOAT>(kBrdfIntegrationMapSize), 0.F, 1.F
   };
 
   D3D12_RECT const brdf_integration_scissor_rect{
-    0, 0, static_cast<LONG>(brdf_integration_map_size_), static_cast<LONG>(brdf_integration_map_size_)
+    0, 0, static_cast<LONG>(kBrdfIntegrationMapSize), static_cast<LONG>(kBrdfIntegrationMapSize)
   };
 
   auto& cmd{frame.AcquireCommandList()};
@@ -3114,7 +3074,7 @@ auto SceneRenderer::RecordDepthOnlyPass(ExtractedFrameData const& frame_packet, 
     for (auto const& instance : instances) {
       auto& per_inst_cb{AcquirePerInstanceConstantBuffer(frame.GetIndex())};
       SetPerInstanceConstants(per_inst_cb, instance.local_to_world_mtx, view.view_mtx, view.proj_mtx, {},
-        instance.max_abs_scaling, geom_batch.skinning_data_local_idx != frame_packet_invalid_idx);
+        instance.max_abs_scaling, geom_batch.skinning_data_local_idx != kFramePacketInvalidIdx);
       cmd.SetConstantBuffer(WAND_PARAM(DepthOnlyDrawParams, per_inst_cb_idx),
         *per_inst_cb.GetBufferView());
 
@@ -3122,7 +3082,7 @@ auto SceneRenderer::RecordDepthOnlyPass(ExtractedFrameData const& frame_packet, 
         auto const inst_mtl_local_idx = instance.first_mtl + mtl_group.mtl_slot;
         auto const& mtl_buf_local_idx{frame_packet.instance_materials[inst_mtl_local_idx]};
 
-        if (mtl_buf_local_idx == frame_packet_invalid_idx) {
+        if (mtl_buf_local_idx == kFramePacketInvalidIdx) {
           continue;
         }
 
@@ -3189,4 +3149,24 @@ auto SceneRenderer::DrawSubmesh(UINT const submesh_meshlet_count, UINT const sub
     cmd.DispatchMesh(this_dispatch_thread_group_count, 1, 1);
   }
 }
+
+
+CD3DX12_DEPTH_STENCIL_DESC1 const SceneRenderer::kDepthStencilWrite{
+  TRUE, D3D12_DEPTH_WRITE_MASK_ALL,
+#ifdef REVERSE_Z
+  D3D12_COMPARISON_FUNC_GREATER_EQUAL,
+#else
+  D3D12_COMPARISON_FUNC_LESS_EQUAL,
+#endif
+  FALSE, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, FALSE
+};
+
+CD3DX12_DEPTH_STENCIL_DESC1 const SceneRenderer::kDepthStencilReadNotEqual{
+  TRUE, D3D12_DEPTH_WRITE_MASK_ZERO, D3D12_COMPARISON_FUNC_NOT_EQUAL, FALSE, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+  FALSE
+};
+
+CD3DX12_DEPTH_STENCIL_DESC1 const SceneRenderer::kDepthStencilDisabled{
+  FALSE, D3D12_DEPTH_WRITE_MASK_ZERO, D3D12_COMPARISON_FUNC_NONE, FALSE, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, FALSE
+};
 }

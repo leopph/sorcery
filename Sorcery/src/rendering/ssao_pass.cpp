@@ -33,6 +33,31 @@ SsaoPass::SsaoPass(wand::GraphicsDevice& device, TemporaryRenderTargetPool& rt_p
     .depth_stencil = false, .render_target = false, .shader_resource = true, .unordered_access = false
   }, wand::CpuAccess::kNone, nullptr);
   noise_tex_->SetDebugName(L"SSAO Noise");
+
+
+  CD3DX12_DEPTH_STENCIL_DESC1 const depth_stencil_disabled{
+    FALSE, D3D12_DEPTH_WRITE_MASK_ZERO, D3D12_COMPARISON_FUNC_NONE, FALSE, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, FALSE
+  };
+
+  CD3DX12_RT_FORMAT_ARRAY const format_arr{
+    D3D12_RT_FORMAT_ARRAY{.RTFormats = {kBufferFormat}, .NumRenderTargets = 1}
+  };
+
+  wand::PipelineDesc const ssao_pso_desc{
+    .vs = CD3DX12_SHADER_BYTECODE{&g_ssao_vs_bytes, ARRAYSIZE(g_ssao_vs_bytes)},
+    .ps = CD3DX12_SHADER_BYTECODE{&g_ssao_main_ps_bytes, ARRAYSIZE(g_ssao_main_ps_bytes)},
+    .depth_stencil_state = depth_stencil_disabled, .rt_formats = format_arr,
+  };
+
+  ssao_pso_ = device_->CreatePipelineState(ssao_pso_desc, sizeof(SsaoDrawParams) / 4);
+
+  wand::PipelineDesc const ssao_blur_pso_desc{
+    .vs = CD3DX12_SHADER_BYTECODE{&g_ssao_vs_bytes, ARRAYSIZE(g_ssao_vs_bytes)},
+    .ps = CD3DX12_SHADER_BYTECODE{&g_ssao_blur_ps_bytes, ARRAYSIZE(g_ssao_blur_ps_bytes)},
+    .depth_stencil_state = depth_stencil_disabled, .rt_formats = format_arr
+  };
+
+  blur_pso_ = device_->CreatePipelineState(ssao_blur_pso_desc, sizeof(SsaoBlurDrawParams) / 4);
 }
 
 
@@ -63,8 +88,6 @@ auto SsaoPass::ExtractFrame(FrameData& data, SsaoParams const& params) -> void {
 
   data.gen_samples_count = samples_changed ? std::make_optional(params.sample_count) : std::nullopt;
   data.samples_buf = samples_buf_;
-  data.ssao_pso = ssao_pso_;
-  data.blur_pso = blur_pso_;
   data.params = params;
   data.upload_noise = !noise_uploaded_;
   noise_uploaded_ = true;
@@ -125,7 +148,7 @@ auto SsaoPass::Record(
     throw std::runtime_error{"Failed to acquire SSAO RT."};
   }
 
-  cmd.SetPipelineState(*data.ssao_pso);
+  cmd.SetPipelineState(*ssao_pso_);
   cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, noise_tex_idx), *noise_tex_);
   cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, depth_tex_idx), *input.depth_sample_tex);
   cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, gbuffer1_tex_idx), *input.gbuffer1_tex);
@@ -154,7 +177,7 @@ auto SsaoPass::Record(
     throw std::runtime_error{"Failed to acquire SSAO Blur RT."};
   }
 
-  cmd.SetPipelineState(*data.blur_pso);
+  cmd.SetPipelineState(*blur_pso_);
   cmd.SetShaderResource(WAND_PARAM(SsaoBlurDrawParams, in_tex_idx),
     *ssao_rt->GetColorTex());
   cmd.SetPipelineParameter(WAND_PARAM(SsaoBlurDrawParams, point_clamp_samp_idx), view_ctx.samp_point_clamp);
@@ -167,33 +190,6 @@ auto SsaoPass::Record(
   return Output{
     .ssao_tex = MakeObserver(ssao_blur_rt->GetColorTex().get())
   };
-}
-
-
-auto SsaoPass::RecreatePipelines() -> void {
-  CD3DX12_DEPTH_STENCIL_DESC1 const depth_stencil_disabled{
-    FALSE, D3D12_DEPTH_WRITE_MASK_ZERO, D3D12_COMPARISON_FUNC_NONE, FALSE, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, FALSE
-  };
-
-  CD3DX12_RT_FORMAT_ARRAY const format_arr{
-    D3D12_RT_FORMAT_ARRAY{.RTFormats = {kBufferFormat}, .NumRenderTargets = 1}
-  };
-
-  wand::PipelineDesc const ssao_pso_desc{
-    .vs = CD3DX12_SHADER_BYTECODE{&g_ssao_vs_bytes, ARRAYSIZE(g_ssao_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_ssao_main_ps_bytes, ARRAYSIZE(g_ssao_main_ps_bytes)},
-    .depth_stencil_state = depth_stencil_disabled, .rt_formats = format_arr,
-  };
-
-  ssao_pso_ = device_->CreatePipelineState(ssao_pso_desc, sizeof(SsaoDrawParams) / 4);
-
-  wand::PipelineDesc const ssao_blur_pso_desc{
-    .vs = CD3DX12_SHADER_BYTECODE{&g_ssao_vs_bytes, ARRAYSIZE(g_ssao_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_ssao_blur_ps_bytes, ARRAYSIZE(g_ssao_blur_ps_bytes)},
-    .depth_stencil_state = depth_stencil_disabled, .rt_formats = format_arr
-  };
-
-  blur_pso_ = device_->CreatePipelineState(ssao_blur_pso_desc, sizeof(SsaoBlurDrawParams) / 4);
 }
 
 

@@ -2,10 +2,14 @@
 
 #include <cassert>
 
+#include "sorcery/host/rendering/deferred_release_queue.hpp"
+
 
 namespace sorcery::rendering {
-auto SkinnedRenderMeshInstance::Init(wand::GraphicsDevice& device, std::uint64_t const vtx_count,
-                                     std::uint64_t const bone_count) -> void {
+auto SkinnedRenderMeshInstance::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& release_queue,
+                                     std::uint64_t const vtx_count, std::uint64_t const bone_count) -> void {
+  ReleaseInto(release_queue);
+
   vtx_capacity_ = vtx_count;
   bone_capacity_ = bone_count;
 
@@ -78,6 +82,24 @@ auto SkinnedRenderMeshInstance::Init(wand::GraphicsDevice& device, std::uint64_t
         }, wand::CpuAccess::kNone);
     } else {
       bone_mtx_buf_[i].reset();
+    }
+  }
+}
+
+
+auto SkinnedRenderMeshInstance::ReleaseInto(DeferredReleaseQueue& release_queue) const -> void {
+  for (auto i = 0u; i < kFramesInFlight; i++) {
+    if (skinned_pos_buf_[i]) {
+      release_queue.Release(skinned_pos_buf_[i]);
+    }
+    if (skinned_norm_buf_[i]) {
+      release_queue.Release(skinned_norm_buf_[i]);
+    }
+    if (skinned_tan_buf_[i]) {
+      release_queue.Release(skinned_tan_buf_[i]);
+    }
+    if (bone_mtx_buf_[i]) {
+      release_queue.Release(bone_mtx_buf_[i]);
     }
   }
 }
