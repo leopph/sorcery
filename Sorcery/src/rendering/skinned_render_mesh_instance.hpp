@@ -45,6 +45,11 @@ public:
   auto SetLastSkinningFrame(std::uint64_t frame) -> void;
   auto InvalidateSkinningHistory() -> void;
 
+  [[nodiscard]]
+  auto BoneTransforms() const -> std::span<std::optional<Matrix4> const>;
+  [[nodiscard]]
+  auto BoneTransforms() -> std::vector<std::optional<Matrix4>>&;
+
 private:
   RenderMeshInstanceState state_;
 
@@ -56,5 +61,6 @@ private:
   std::uint64_t vtx_capacity_{};
   std::uint64_t bone_capacity_{};
   std::optional<std::uint64_t> last_skinning_frame_{};
+  std::vector<std::optional<Matrix4>> bone_transforms_;
 };
 }

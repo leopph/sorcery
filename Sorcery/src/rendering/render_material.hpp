@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 #include "wand/wand.hpp"
 
@@ -36,9 +37,14 @@ public:
 
   auto ReleaseInto(DeferredReleaseQueue& queue) const -> void;
 
+  [[nodiscard]]
+  auto GetLastSyncedFrame() const -> std::optional<std::uint64_t>;
+  auto SetLastSyncFrame(std::uint64_t frame) -> void;
+
 private:
   wand::SharedDeviceHandle<wand::BufferView> cb_;
   std::uint64_t revision_{0};
   std::array<ObjectId, 7> tex_ids_;
+  std::optional<std::uint64_t> last_synced_frame_;
 };
 }

@@ -6,10 +6,7 @@
 
 
 namespace sorcery::rendering {
-auto RenderMesh::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue, std::uint64_t const vtx_count,
-                      std::uint64_t const meshlet_count, std::uint64_t const vtx_idx_byte_count,
-                      std::uint64_t const prim_idx_count, std::uint64_t const cull_data_count,
-                      bool const has_skinning_data) -> void {
+auto RenderMesh::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue, RenderMeshDesc const& desc) -> void {
   ReleaseInto(queue);
 
   using wand::BufferDesc;
@@ -17,14 +14,20 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue,
   using wand::BufferUsage;
   using wand::BufferViewUsage;
 
+  vtx_count_ = desc.vertex_count;
+  meshlet_count_ = desc.meshlet_count;
+  submeshes_.assign_range(desc.submeshes);
+  inv_bind_matrices_.assign_range(desc.inverse_bind_matrices);
+  idx32_ = desc.idx32;
+
   pos_buf_ = CreateBufferWithView(device,
     BufferDesc{
-      .size = vtx_count * sizeof(Vector4),
+      .size = desc.vertex_count * sizeof(Vector4),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination | BufferUsage::kCopySource
     }, BufferViewDesc{
       .region = {
         .offset = 0,
-        .size = vtx_count * sizeof(Vector4),
+        .size = desc.vertex_count * sizeof(Vector4),
         .stride = sizeof(Vector4)
       },
       .usage = BufferViewUsage::kShaderResource
@@ -32,12 +35,12 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue,
 
   norm_buf_ = CreateBufferWithView(device,
     BufferDesc{
-      .size = vtx_count * sizeof(Vector4),
+      .size = desc.vertex_count * sizeof(Vector4),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination | BufferUsage::kCopySource
     }, BufferViewDesc{
       .region = {
         .offset = 0,
-        .size = vtx_count * sizeof(Vector4),
+        .size = desc.vertex_count * sizeof(Vector4),
         .stride = sizeof(Vector4)
       },
       .usage = BufferViewUsage::kShaderResource
@@ -45,12 +48,12 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue,
 
   tan_buf_ = CreateBufferWithView(device,
     BufferDesc{
-      .size = vtx_count * sizeof(Vector4),
+      .size = desc.vertex_count * sizeof(Vector4),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination | BufferUsage::kCopySource
     }, BufferViewDesc{
       .region = {
         .offset = 0,
-        .size = vtx_count * sizeof(Vector4),
+        .size = desc.vertex_count * sizeof(Vector4),
         .stride = sizeof(Vector4)
       },
       .usage = BufferViewUsage::kShaderResource
@@ -58,12 +61,12 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue,
 
   uv_buf_ = CreateBufferWithView(device,
     BufferDesc{
-      .size = vtx_count * sizeof(Vector2),
+      .size = desc.vertex_count * sizeof(Vector2),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
     }, BufferViewDesc{
       .region = {
         .offset = 0,
-        .size = vtx_count * sizeof(Vector2),
+        .size = desc.vertex_count * sizeof(Vector2),
         .stride = sizeof(Vector2)
       },
       .usage = BufferViewUsage::kShaderResource
@@ -71,15 +74,15 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue,
     }, wand::CpuAccess::kNone);
 
   bone_weight_buf_ =
-    has_skinning_data
+    desc.allocate_skinning_buffers
       ? CreateBufferWithView(device,
         BufferDesc{
-          .size = vtx_count * sizeof(Vector4),
+          .size = desc.vertex_count * sizeof(Vector4),
           .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
         }, BufferViewDesc{
           .region = {
             .offset = 0,
-            .size = vtx_count * sizeof(Vector4),
+            .size = desc.vertex_count * sizeof(Vector4),
             .stride = sizeof(Vector4)
           },
           .usage = BufferViewUsage::kShaderResource
@@ -87,15 +90,15 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue,
       : nullptr;
 
   bone_idx_buf_ =
-    has_skinning_data
+    desc.allocate_skinning_buffers
       ? CreateBufferWithView(device,
         BufferDesc{
-          .size = vtx_count * sizeof(Vector4U),
+          .size = desc.vertex_count * sizeof(Vector4U),
           .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
         }, BufferViewDesc{
           .region = {
             .offset = 0,
-            .size = vtx_count * sizeof(Vector4U),
+            .size = desc.vertex_count * sizeof(Vector4U),
             .stride = sizeof(Vector4U)
           },
           .usage = BufferViewUsage::kShaderResource
@@ -104,12 +107,12 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue,
 
   meshlet_buf_ = CreateBufferWithView(device,
     BufferDesc{
-      .size = meshlet_count * sizeof(MeshletData),
+      .size = desc.meshlet_count * sizeof(MeshletData),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
     }, BufferViewDesc{
       .region = {
         .offset = 0,
-        .size = meshlet_count * sizeof(MeshletData),
+        .size = desc.meshlet_count * sizeof(MeshletData),
         .stride = sizeof(MeshletData)
       },
       .usage = BufferViewUsage::kShaderResource
@@ -117,12 +120,12 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue,
 
   vertex_idx_buf_ = CreateBufferWithView(device,
     BufferDesc{
-      .size = RoundToNextMultiple(vtx_idx_byte_count, 4ull),
+      .size = RoundToNextMultiple(desc.vtx_idx_byte_count, 4ull),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
     }, BufferViewDesc{
       .region = {
         .offset = 0,
-        .size = RoundToNextMultiple(vtx_idx_byte_count, 4ull),
+        .size = RoundToNextMultiple(desc.vtx_idx_byte_count, 4ull),
         .stride = 1
       },
       .usage = BufferViewUsage::kShaderResource
@@ -130,12 +133,12 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue,
 
   prim_idx_buf_ = CreateBufferWithView(device,
     BufferDesc{
-      .size = prim_idx_count * sizeof(MeshletTriangleData),
+      .size = desc.prim_idx_count * sizeof(MeshletTriangleData),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
     }, BufferViewDesc{
       .region = {
         .offset = 0,
-        .size = prim_idx_count * sizeof(MeshletTriangleData),
+        .size = desc.prim_idx_count * sizeof(MeshletTriangleData),
         .stride = sizeof(MeshletTriangleData)
       },
       .usage = BufferViewUsage::kShaderResource
@@ -143,12 +146,12 @@ auto RenderMesh::Init(wand::GraphicsDevice& device, DeferredReleaseQueue& queue,
 
   cull_data_buf_ = CreateBufferWithView(device,
     BufferDesc{
-      .size = cull_data_count * sizeof(MeshletCullData),
+      .size = desc.cull_data_count * sizeof(MeshletCullData),
       .usage = BufferUsage::kShaderResource | BufferUsage::kCopyDestination
     }, BufferViewDesc{
       .region = {
         .offset = 0,
-        .size = cull_data_count * sizeof(MeshletCullData),
+        .size = desc.cull_data_count * sizeof(MeshletCullData),
         .stride = sizeof(MeshletCullData)
       },
       .usage = BufferViewUsage::kShaderResource
@@ -237,6 +240,31 @@ auto RenderMesh::GetPrimitiveIndexBuffer() const -> wand::SharedDeviceHandle<wan
 
 auto RenderMesh::GetCullDataBuffer() const -> wand::SharedDeviceHandle<wand::BufferView> const& {
   return cull_data_buf_;
+}
+
+
+auto RenderMesh::GetSubmeshes() const -> std::span<RenderSubmesh const> {
+  return submeshes_;
+}
+
+
+auto RenderMesh::GetInverseBindMatrices() const -> std::span<Matrix4 const> {
+  return inv_bind_matrices_;
+}
+
+
+auto RenderMesh::GetVertexCount() const -> std::uint64_t {
+  return vtx_count_;
+}
+
+
+auto RenderMesh::GetMeshletCount() const -> std::uint64_t {
+  return meshlet_count_;
+}
+
+
+auto RenderMesh::Has32BitIndices() const -> bool {
+  return idx32_;
 }
 
 

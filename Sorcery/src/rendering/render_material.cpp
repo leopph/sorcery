@@ -38,4 +38,14 @@ auto RenderMaterial::SetTextureIds(std::array<ObjectId, 7> const& ids) -> void {
 auto RenderMaterial::ReleaseInto(DeferredReleaseQueue& queue) const -> void {
   queue.Release(cb_);
 }
+
+
+auto RenderMaterial::GetLastSyncedFrame() const -> std::optional<std::uint64_t> {
+  return last_synced_frame_;
+}
+
+
+auto RenderMaterial::SetLastSyncFrame(std::uint64_t frame) -> void {
+  last_synced_frame_ = frame;
+}
 }

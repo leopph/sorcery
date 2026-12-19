@@ -44,12 +44,14 @@ class RenderResourceRegistry;
 class RenderMaterial;
 class RenderMesh;
 class RenderTexture;
+struct RenderMeshInstanceState;
 class StaticRenderMeshInstance;
 class SkinnedRenderMeshInstance;
 class TextureResolver;
 class RenderFrame;
 class UploadArena;
 class RenderWorld;
+struct RenderSubmesh;
 
 
 enum class ShadowFilteringMode : std::uint8_t {
@@ -160,60 +162,6 @@ private:
   };
 
 
-  struct GeometryBatch {
-    unsigned pos_buf_local_idx;
-    unsigned norm_buf_local_idx;
-    unsigned tan_buf_local_idx;
-    unsigned uv_buf_local_idx;
-
-    unsigned bone_weight_buf_local_idx;
-    unsigned bone_idx_buf_local_idx;
-
-    unsigned meshlet_buf_local_idx;
-    unsigned vtx_idx_buf_local_idx;
-    unsigned prim_idx_buf_local_idx;
-    unsigned cull_data_buf_local_idx;
-
-    unsigned first_mtl_group;
-    unsigned mtl_group_count;
-
-    unsigned first_instance;
-    unsigned instance_count;
-
-    unsigned skinning_data_local_idx;
-
-    AABB bounds;
-    unsigned vtx_count;
-    ObjectId src_mesh_id;
-    bool idx32;
-  };
-
-
-  struct MaterialSlotGroup {
-    unsigned mtl_slot;
-    unsigned first_submesh;
-    unsigned submesh_count;
-  };
-
-
-  struct SubmeshData {
-    UINT first_meshlet;
-    UINT meshlet_count;
-    UINT base_vertex;
-    AABB bounds;
-  };
-
-
-  struct InstanceData {
-    Matrix4 local_to_world_mtx;
-    Matrix4 prev_local_to_world_mtx;
-    float max_abs_scaling;
-
-    unsigned first_mtl;
-    unsigned mtl_count;
-  };
-
-
   struct CameraData {
     Vector3 position;
     Vector3 right;
@@ -230,7 +178,7 @@ private:
     NormalizedViewport viewport;
 
     unsigned rt_local_idx;
-    unsigned accum_tex_local_idx;
+    RenderTarget const* accum_rt;
 
     ViewHistoryKey history;
 
@@ -240,56 +188,47 @@ private:
   };
 
 
-  struct BoneData {
-    Matrix4 inverse_bind_mtx;
-    Matrix4 current_transform_mtx;
-  };
-
-
-  struct SkinnedMeshData {
-    unsigned geom_batch_local_idx;
-    // The referenced mesh data contains an index to skinned vertex buffer
-    unsigned original_vertex_buf_local_idx;
-    // The referenced mesh data contains an index to skinned normal buffer
-    unsigned original_normal_buf_local_idx;
-    // The referenced mesh data contains an index to skinned tangent buffer
-    unsigned original_tangent_buf_local_idx;
-    unsigned bone_matrix_buf_local_idx;
-    unsigned prev_frame_vertex_buf_local_idx;
-
-    unsigned bone_begin_local_idx;
-    unsigned bone_count;
-
-    Matrix4 world_to_local_mtx;
-  };
-
-
   struct GizmoDrawData {
     std::uint64_t line_count;
   };
 
 
+  struct VertexStreams {
+    wand::BufferView const* pos;
+    wand::BufferView const* norm;
+    wand::BufferView const* tan;
+    wand::BufferView const* prev_pos;
+  };
+
+
+  struct MeshInstance {
+    RenderMesh const* mesh;
+    VertexStreams streams;
+    std::span<RenderMaterial const* const> materials;
+    Matrix4 local_to_world_mtx;
+    Matrix4 prev_local_to_world_mtx;
+    float max_abs_scaling;
+    bool disable_meshlet_culling;
+  };
+
+
+  struct SkinningInstance {
+    SkinnedRenderMeshInstance const* skinned_instance;
+    RenderMesh const* mesh;
+    Matrix4 world_to_local_mtx;
+  };
+
+
   struct ExtractedFrameData {
-    std::vector<wand::SharedDeviceHandle<wand::BufferView>> buffer_views;
-    std::vector<wand::SharedDeviceHandle<wand::Texture>> textures;
-
     std::vector<LightData> light_data;
-    std::vector<GeometryBatch> geom_batches;
-    std::vector<MaterialSlotGroup> mtl_slot_groups;
-    std::vector<SubmeshData> submesh_data;
-    std::vector<InstanceData> instance_data;
-
-    std::vector<unsigned> instance_materials;
-
     std::vector<CameraData> cam_data;
+    std::vector<MeshInstance> mesh_instances;
+    std::vector<SkinningInstance> skinning_instances;
     std::vector<std::shared_ptr<RenderTarget>> render_targets;
-
-    std::vector<BoneData> bone_data;
-    std::vector<SkinnedMeshData> skinning_data;
 
     GizmoDrawData gizmo_data;
 
-    unsigned cube_geom_local_idx;
+    RenderMesh const* cube_mesh;
 
     SsrParams ssr_params;
     ShadowParams shadow_params;
@@ -419,39 +358,13 @@ private:
   };
 
 
-  [[nodiscard]] static
-  auto FindOrAddBufferViewInPacket(
-    wand::SharedDeviceHandle<wand::BufferView> const& buf,
-    ExtractedFrameData& packet
-  ) -> std::uint32_t;
-
-  [[nodiscard]] static
-  auto FindOrAddTextureInPacket(
-    wand::SharedDeviceHandle<wand::Texture> const& tex,
-    ExtractedFrameData& packet
-  ) -> std::uint32_t;
-
-  [[nodiscard]]
-  auto AddMeshToPacket(
-    Mesh& mesh,
-    RenderFrame& frame,
-    wand::CommandList& cmd, ExtractedFrameData& packet
-  ) const -> std::uint32_t;
-
-  [[nodiscard]]
-  auto FindOrAddMeshInPacket(
-    Mesh& mesh,
-    RenderFrame& frame,
-    wand::CommandList& cmd, ExtractedFrameData& packet
-  ) -> std::uint32_t;
-
-  auto AddMeshComponentToPacket(
+  auto ResolveMaterials(
     MeshComponentBase const& comp,
-    GeometryBatch& geom_batch,
-    Matrix4 const& prev_local_to_world_mtx,
+    RenderMeshInstanceState& instance_state,
+    std::uint64_t frame_number,
     UploadArena& upload_arena,
     DeferredReleaseQueue& release_queue,
-    wand::CommandList& cmd, ExtractedFrameData& packet
+    wand::CommandList& cmd
   ) const -> void;
 
   [[nodiscard]] static
@@ -477,12 +390,12 @@ private:
   ) const -> void;
 
   static
-  auto SyncStaticInstance(
+  auto ResetStaticInstance(
     StaticMeshComponent const& comp,
     StaticRenderMeshInstance& inst
   ) -> void;
 
-  auto SyncSkinnedInstance(
+  auto ResetSkinnedInstance(
     SkinnedMeshComponent const& comp,
     SkinnedRenderMeshInstance& inst,
     DeferredReleaseQueue& release_queue
@@ -627,7 +540,7 @@ private:
 
   static
   auto DrawSubmesh(
-    SubmeshData const& submesh,
+    RenderSubmesh const& submesh,
     std::optional<wand::ParamField<UINT>> meshlet_count_param_idx,
     std::optional<wand::ParamField<UINT>> meshlet_offset_param_idx,
     std::optional<wand::ParamField<UINT>> base_vertex_param_idx,
@@ -726,7 +639,6 @@ private:
   wand::UniqueSamplerHandle samp_point_wrap_;
 
   std::array<ExtractedFrameData, kFramesInFlight> frame_packets_;
-  std::vector<ObserverPtr<StaticMeshComponent>> sorted_static_mesh_comps_;
   PreparedFrameData prepared_data_;
   std::vector<ShadowAllocCandidate> shadow_alloc_candidates_;
   std::vector<ShaderLight> shader_lights_;

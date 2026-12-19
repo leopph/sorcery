@@ -166,4 +166,14 @@ auto SkinnedRenderMeshInstance::SetLastSkinningFrame(std::uint64_t const frame) 
 auto SkinnedRenderMeshInstance::InvalidateSkinningHistory() -> void {
   last_skinning_frame_.reset();
 }
+
+
+auto SkinnedRenderMeshInstance::BoneTransforms() const -> std::span<std::optional<Matrix4> const> {
+  return bone_transforms_;
+}
+
+
+auto SkinnedRenderMeshInstance::BoneTransforms() -> std::vector<std::optional<Matrix4>>& {
+  return bone_transforms_;
+}
 }

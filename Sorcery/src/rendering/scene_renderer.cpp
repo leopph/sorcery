@@ -427,18 +427,11 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
 
   auto& packet = frame_packets_[frame.GetIndex()];
 
-  packet.buffer_views.clear();
-  packet.textures.clear();
   packet.light_data.clear();
-  packet.geom_batches.clear();
-  packet.mtl_slot_groups.clear();
-  packet.submesh_data.clear();
-  packet.instance_data.clear();
-  packet.instance_materials.clear();
   packet.cam_data.clear();
   packet.render_targets.clear();
-  packet.bone_data.clear();
-  packet.skinning_data.clear();
+  packet.mesh_instances.clear();
+  packet.skinning_instances.clear();
 
   // Extract lights
 
@@ -455,58 +448,69 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
   }
 
   // Add the default cube mesh to the packet. Used for a couple of passes conditionally.
-  // If other default meshes are to be used in the future, they should be added here as well.
-  // This is stored as a GeometryBatch in case a component references it.
-  packet.cube_geom_local_idx =
-    AddMeshToPacket(*App::Instance().GetAssetManager().GetCubeMesh(), frame, cmd, packet);
 
-  // Extract static mesh components
-  // Because they're static, we can batch them for better performance.
+  auto const cube_mesh = App::Instance().GetAssetManager().GetCubeMesh().Get();
 
-  {
-    auto static_meshes = render_world.GetStaticMeshComponents();
-    sorted_static_mesh_comps_.assign(static_meshes.begin(), static_meshes.end());
+  auto const [cube_render_mesh, cube_mesh_is_new] = resource_registry_->CreateOrGetMesh(cube_mesh->GetId(),
+    frame.GetDeferredReleaseQueue());
+
+  if (cube_mesh_is_new || cube_mesh->GetRevision() != cube_render_mesh->GetRevision()) {
+    SyncMesh(*cube_mesh, *cube_render_mesh, frame, cmd);
   }
 
-  // Sorting static mesh components gives the basis for batch extraction
-  std::ranges::sort(sorted_static_mesh_comps_,
-    [](ObserverPtr<MeshComponentBase const> const lhs, ObserverPtr<MeshComponentBase const> const rhs) {
-      auto const lhs_mesh = lhs->GetMesh().Observe();
-      auto const rhs_mesh = rhs->GetMesh().Observe();
+  packet.cube_mesh = cube_render_mesh.Get();
 
-      if (!lhs_mesh || !rhs_mesh) {
-        return lhs_mesh && !rhs_mesh;
-      }
+  // Extract static mesh components
 
-      return lhs_mesh->GetId() < rhs_mesh->GetId();
-    });
-
-  for (auto const comp : sorted_static_mesh_comps_) {
+  for (auto const comp : render_world.GetStaticMeshComponents()) {
     auto const mesh = comp->GetMesh().Observe();
 
+    // Components without a mesh are skipped.
     if (!mesh) {
       continue;
     }
 
-    auto const [render_inst, is_new] = instance_registry_->CreateOrGetStaticInstance(comp->GetId(),
+    auto const [render_inst, inst_is_new] = instance_registry_->CreateOrGetStaticInstance(comp->GetId(),
       frame.GetDeferredReleaseQueue());
     auto& inst_state = render_inst->GetState();
 
-    if (is_new || inst_state.src_mesh_id != mesh->GetId() || inst_state.src_mesh_rev != mesh->GetRevision()) {
-      SyncStaticInstance(*comp, *render_inst);
+    if (inst_is_new || inst_state.src_mesh_id != mesh->GetId() || inst_state.src_mesh_rev != mesh->GetRevision()) {
+      ResetStaticInstance(*comp, *render_inst);
     }
 
-    // We reuse the same batch for all instances of the same mesh.
-    auto const geom_batch_local_idx = FindOrAddMeshInPacket(*mesh, frame, cmd, packet);
-    // Because we sorted the components by mesh, we can call this function for each component and it will add instances to the same batch.
-    AddMeshComponentToPacket(*comp, packet.geom_batches[geom_batch_local_idx], inst_state.prev_frame_transform,
-      frame.GetUploadArena(), frame.GetDeferredReleaseQueue(), cmd, packet);
+    // Update the instance state
 
-    inst_state.prev_frame_transform = comp->GetEntity()->GetTransform().GetLocalToWorldMatrix();
+    ResolveMaterials(*comp, inst_state, frame.GetNumber(), frame.GetUploadArena(), frame.GetDeferredReleaseQueue(),
+      cmd);
+
+    auto const [render_mesh, mesh_is_new] = resource_registry_->CreateOrGetMesh(mesh->GetId(),
+      frame.GetDeferredReleaseQueue());
+
+    if (mesh_is_new || mesh->GetRevision() != render_mesh->GetRevision()) {
+      SyncMesh(*mesh, *render_mesh, frame, cmd);
+    }
+
+    auto const& transform = comp->GetEntity()->GetTransform();
+    auto const local_to_world_mtx = transform.GetLocalToWorldMatrix();
+    auto const scaling = transform.GetWorldScale();
+    auto const max_abs_scale = std::max({std::abs(scaling[0]), std::abs(scaling[1]), std::abs(scaling[2])});
+
+    auto const streams = VertexStreams{
+      .pos = render_mesh->GetPositionBuffer().get(),
+      .norm = render_mesh->GetNormalBuffer().get(),
+      .tan = render_mesh->GetTangentBuffer().get(),
+      .prev_pos = nullptr
+    };
+
+    // Add the intance to the packet
+    packet.mesh_instances.emplace_back(render_mesh.Get(), streams, inst_state.materials, local_to_world_mtx,
+      inst_state.prev_frame_transform, max_abs_scale, false);
+
+    // Update the previous frame transform.
+    inst_state.prev_frame_transform = local_to_world_mtx;
   }
 
-  // Now come the skinned mesh components. Because their geometry is individually animated, we cannot batch them like static meshes.
-  // Each component will have its own batch.
+  // Extract skinned mesh components
 
   for (auto const comp : render_world.GetSkinnedMeshComponents()) {
     auto const mesh = comp->GetMesh().Observe();
@@ -520,99 +524,89 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
     auto& inst_state = render_inst->GetState();
 
     if (is_new || inst_state.src_mesh_id != mesh->GetId() || inst_state.src_mesh_rev != mesh->GetRevision()) {
-      SyncSkinnedInstance(*comp, *render_inst, frame.GetDeferredReleaseQueue());
+      ResetSkinnedInstance(*comp, *render_inst, frame.GetDeferredReleaseQueue());
     }
 
-    auto const geom_batch_local_idx = AddMeshToPacket(*mesh, frame, cmd, packet);
-    auto& geom_batch = packet.geom_batches[geom_batch_local_idx];
-    // Because we created a new batch for this comp, this will add a single instance to that batch.
-    AddMeshComponentToPacket(*comp, geom_batch, inst_state.prev_frame_transform, frame.GetUploadArena(),
-      frame.GetDeferredReleaseQueue(), cmd, packet);
+    // Update the instance state
 
-    auto const inst_local_to_world = comp->GetEntity()->GetTransform().GetLocalToWorldMatrix();
-    inst_state.prev_frame_transform = inst_local_to_world;
+    ResolveMaterials(*comp, inst_state, frame.GetNumber(), frame.GetUploadArena(), frame.GetDeferredReleaseQueue(),
+      cmd);
+
+    auto const [render_mesh, mesh_is_new] = resource_registry_->CreateOrGetMesh(mesh->GetId(),
+      frame.GetDeferredReleaseQueue());
+
+    if (mesh_is_new || mesh->GetRevision() != render_mesh->GetRevision()) {
+      SyncMesh(*mesh, *render_mesh, frame, cmd);
+    }
+
+    auto const& transform = comp->GetEntity()->GetTransform();
+    auto const local_to_world_mtx = transform.GetLocalToWorldMatrix();
+    auto const scaling = transform.GetWorldScale();
+    auto const max_abs_scale = std::max({std::abs(scaling[0]), std::abs(scaling[1]), std::abs(scaling[2])});
 
     if (!mesh->IsSkinned()) {
+      // If the mesh is not skinned, we can treat it as if was static.
+
+      auto const streams = VertexStreams{
+        .pos = render_mesh->GetPositionBuffer().get(),
+        .norm = render_mesh->GetNormalBuffer().get(),
+        .tan = render_mesh->GetTangentBuffer().get(),
+        .prev_pos = nullptr
+      };
+
+      // Add the intance to the packet with static streams
+      packet.mesh_instances.emplace_back(render_mesh.Get(), streams, inst_state.materials, local_to_world_mtx,
+        inst_state.prev_frame_transform, max_abs_scale, false);
+      // Update the previous frame transform.
+      inst_state.prev_frame_transform = local_to_world_mtx;
       continue;
     }
 
-    // TODO add proper skinned mesh culling with GPU culling
-
-    AABB const inf_aabb{
-      Vector3{-std::numeric_limits<float>::infinity()},
-      Vector3{std::numeric_limits<float>::infinity()}
-    };
-
-    // Set mesh AABB to infinity to prevent culling
-    geom_batch.bounds = inf_aabb;
-
-    packet.buffer_views.emplace_back(render_inst->GetSkinnedPositionBuffer(frame.GetIndex()));
-    auto const skinned_pos_buf_local_idx = static_cast<unsigned>(packet.buffer_views.size() - 1);
+    // For skinned meshes, we also extract skinning data as well as compose a different set of vertex streams that includes the skinned buffers and the previous frame positions.
 
     auto const last_skinning_frame = render_inst->GetLastSkinningFrame();
     auto const prev_skinning_valid = last_skinning_frame && *last_skinning_frame + 1 == frame.GetNumber();
-    unsigned prev_skinned_pos_buf_local_idx;
+    auto prev_skinned_pos_buf = prev_skinning_valid
+                                  ? render_inst->GetSkinnedPositionBuffer(frame.GetPreviousIndex()).get()
+                                  : static_cast<wand::BufferView const*>(nullptr);
 
-    if (prev_skinning_valid) {
-      packet.buffer_views.emplace_back(render_inst->GetSkinnedPositionBuffer(frame.GetPreviousIndex()));
-      prev_skinned_pos_buf_local_idx = static_cast<unsigned>(packet.buffer_views.size() - 1);
-    } else {
-      prev_skinned_pos_buf_local_idx = kFramePacketInvalidIdx;
-    }
+    auto const streams = VertexStreams{
+      .pos = render_inst->GetSkinnedPositionBuffer(frame.GetIndex()).get(),
+      .norm = render_inst->GetSkinnedNormalBuffer(frame.GetIndex()).get(),
+      .tan = render_inst->GetSkinnedTangentBuffer(frame.GetIndex()).get(),
+      .prev_pos = prev_skinned_pos_buf
+    };
 
-    packet.buffer_views.emplace_back(render_inst->GetSkinnedNormalBuffer(frame.GetIndex()));
-    auto const skinned_norm_buf_local_idx = static_cast<unsigned>(packet.buffer_views.size() - 1);
+    // Add the intance to the packet with skinned streams
+    packet.mesh_instances.emplace_back(render_mesh.Get(), streams, inst_state.materials, local_to_world_mtx,
+      inst_state.prev_frame_transform, max_abs_scale, true);
 
-    packet.buffer_views.emplace_back(render_inst->GetSkinnedTangentBuffer(frame.GetIndex()));
-    auto const skinned_tan_buf_local_idx = static_cast<unsigned>(packet.buffer_views.size() - 1);
+    // Update the previous frame transform.
+    inst_state.prev_frame_transform = local_to_world_mtx;
 
-    packet.buffer_views.emplace_back(render_inst->GetBoneMatrixBuffer(frame.GetIndex()));
-    auto const bone_mtx_buf_local_idx = static_cast<unsigned>(packet.buffer_views.size() - 1);
+    // Extract bone transforms
 
-    // Switch the original and skinned buffer indices so that the renderer can treat the skinned mesh as static after
-    // the skinning is done
+    auto& bone_transforms = render_inst->BoneTransforms();
+    bone_transforms.clear();
 
-    auto const orig_pos_buf_local_idx = geom_batch.pos_buf_local_idx;
-    auto const orig_norm_buf_local_idx = geom_batch.norm_buf_local_idx;
-    auto const orig_tan_buf_local_idx = geom_batch.tan_buf_local_idx;
+    auto const mesh_bone_count = render_mesh->GetInverseBindMatrices().size();
+    auto const bone_transform_comps = comp->GetBoneTransforms();
 
-    geom_batch.pos_buf_local_idx = skinned_pos_buf_local_idx;
-    geom_batch.norm_buf_local_idx = skinned_norm_buf_local_idx;
-    geom_batch.tan_buf_local_idx = skinned_tan_buf_local_idx;
-
-    // Extract bone data
-
-    auto const bones = mesh->GetBones();
-    auto const bone_transforms = comp->GetBoneTransforms();
-    auto const bone_count = clamp_cast<unsigned>(bones.size());
-    auto const bone_begin_local_idx = static_cast<unsigned>(packet.bone_data.size());
-
-    for (auto i = 0uz; i < bone_count; ++i) {
-      // If the bone is missing, we make inverse bind = identity, bone local to world = instance local to world, so that
-      // during skinning, the last two matrices cancel out and the bone has no effect on the vertex.
-
-      if (i >= bone_transforms.size()) {
-        packet.bone_data.emplace_back(Matrix4::Identity(), inst_local_to_world);
+    for (auto i = 0uz; i < mesh_bone_count; ++i) {
+      if (i >= bone_transform_comps.size()) {
+        bone_transforms.emplace_back(std::nullopt);
         continue;
       }
 
-      auto const bone_transform = bone_transforms[i].Get();
-
-      if (!bone_transform) {
-        packet.bone_data.emplace_back(Matrix4::Identity(), inst_local_to_world);
-        continue;
-      }
-
-      packet.bone_data.emplace_back(bones[i].inverse_bind_mtx, bone_transform->GetLocalToWorldMatrix());
+      auto const bone_transform = bone_transform_comps[i].Get();
+      bone_transforms.emplace_back(bone_transform
+                                     ? std::make_optional(bone_transform->GetLocalToWorldMatrix())
+                                     : std::nullopt);
     }
 
-    geom_batch.skinning_data_local_idx = static_cast<unsigned>(packet.skinning_data.size());
+    packet.skinning_instances.emplace_back(render_inst.Get(), render_mesh.Get(), local_to_world_mtx.Inverse());
 
-    packet.skinning_data.emplace_back(static_cast<unsigned>(geom_batch_local_idx),
-      orig_pos_buf_local_idx, orig_norm_buf_local_idx, orig_tan_buf_local_idx, bone_mtx_buf_local_idx,
-      prev_skinned_pos_buf_local_idx, bone_begin_local_idx, bone_count, inst_local_to_world.Inverse());
-
-    // Now that we have extracted the skinned mesh data, we can mark the previous skinned vertices as valid for the next frame.
+    // Mark the previous skinned vertices as valid for the next frame.
     render_inst->SetLastSkinningFrame(frame.GetNumber());
   }
 
@@ -643,6 +637,9 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
 
       if (!history.taa_accum_rt || history.taa_accum_rt->GetDesc().width != vp_size.width ||
           history.taa_accum_rt->GetDesc().height != vp_size.height) {
+        if (history.taa_accum_rt) {
+          frame.GetDeferredReleaseQueue().Release(history.taa_accum_rt->GetColorTex());
+        }
         history.taa_accum_rt = RenderTarget::New(*device_, MakeTaaAccumulationRtDesc(vp_size, kTaaHistoryFormat));
         accum_tex_empty = true;
       }
@@ -651,12 +648,11 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
       accum_rt = MakeObserver(history.taa_accum_rt.get());
     }
 
-    auto const history_rt_local_idx = FindOrAddTextureInPacket(accum_rt->GetColorTex(), packet);
     auto const rt_local_idx = FindOrAddRenderTargetInPacket(view.target, packet);
 
     packet.cam_data.emplace_back(cam.GetPosition(), cam.GetRightAxis(), cam.GetUpAxis(), cam.GetForwardAxis(),
       cam.GetNearClipPlane(), cam.GetFarClipPlane(), cam.GetType(), cam.GetVerticalPerspectiveFov(),
-      cam.GetVerticalOrthographicSize(), view.viewport, rt_local_idx, history_rt_local_idx, view.history,
+      cam.GetVerticalOrthographicSize(), view.viewport, rt_local_idx, accum_rt.Get(), view.history,
       accum_tex_empty);
   }
 
@@ -755,19 +751,24 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
 
   // Compute bone matrices for skinning and stage them for upload.
 
-  for (auto& [geom_batch_local_idx, original_vertex_buf_local_idx, original_normal_buf_local_idx,
-         original_tangent_buf_local_idx, bone_matrix_buf_local_idx, prev_frame_vertex_buf_local_idx,
-         bone_begin_local_idx, bone_count, world_to_local_mtx] : frame_packet.skinning_data) {
+  for (auto const& [inst, mesh, world_to_local_mtx] : frame_packet.skinning_instances) {
+    auto const inv_bind_matrices = mesh->GetInverseBindMatrices();
+    auto const bone_transforms = inst->BoneTransforms();
+
     // Update bone matrices
 
-    std::vector<Matrix4> bone_matrices(bone_count);
+    auto bone_matrices = std::vector<Matrix4>(inv_bind_matrices.size());
 
-    for (auto i = 0uz; i < bone_count; i++) {
-      auto const& bone_data = frame_packet.bone_data[bone_begin_local_idx + i];
-      bone_matrices[i] = bone_data.inverse_bind_mtx * bone_data.current_transform_mtx * world_to_local_mtx;
+    for (auto i = 0uz; i < inv_bind_matrices.size(); i++) {
+      if (i >= bone_transforms.size() || !bone_transforms[i]) {
+        bone_matrices[i] = Matrix4::Identity();
+        continue;
+      }
+
+      bone_matrices[i] = inv_bind_matrices[i] * *bone_transforms[i] * world_to_local_mtx;
     }
 
-    frame.GetUploadArena().UploadBuffer(cmd, frame_packet.buffer_views[bone_matrix_buf_local_idx], 0,
+    frame.GetUploadArena().UploadBuffer(cmd, inst->GetBoneMatrixBuffer(frame.GetIndex()), 0,
       as_bytes(std::span{bone_matrices}));
   }
 
@@ -1063,37 +1064,27 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     prepass_cmd.ClearRenderTarget(*rt->GetColorTex(), rt->GetDesc().color_clear_value, {});
   });
 
-  if (!frame_packet.skinning_data.empty()) {
+  if (!frame_packet.skinning_instances.empty()) {
     prepass_cmd.SetPipelineState(*vtx_skinning_pso_);
   }
 
-  for (auto& [geom_batch_local_idx, original_vertex_buf_local_idx, original_normal_buf_local_idx,
-         original_tangent_buf_local_idx, bone_matrix_buf_local_idx, prev_frame_vertex_buf_local_idx,
-         bone_begin_local_idx, bone_count, world_to_local_mtx] : frame_packet.skinning_data) {
-    auto const& geom_batch = frame_packet.geom_batches[geom_batch_local_idx];
+  for (auto& [inst, mesh, world_to_local_mtx] : frame_packet.skinning_instances) {
+    prepass_cmd.SetPipelineParameter(wand::ParamField<VertexSkinningDrawParams>{}, {
+      .vtx_buf_idx = prepass_cmd.ReferenceShaderResource(*mesh->GetPositionBuffer()),
+      .norm_buf_idx = prepass_cmd.ReferenceShaderResource(*mesh->GetNormalBuffer()),
+      .tan_buf_idx = prepass_cmd.ReferenceShaderResource(*mesh->GetTangentBuffer()),
+      .bone_weight_buf_idx = prepass_cmd.ReferenceShaderResource(*mesh->GetBoneWeightBuffer()),
+      .bone_idx_buf_idx = prepass_cmd.ReferenceShaderResource(*mesh->GetBoneIndexBuffer()),
+      .bone_buf_idx = prepass_cmd.ReferenceShaderResource(*inst->GetBoneMatrixBuffer(frame.GetIndex())),
+      .skinned_vtx_buf_idx = prepass_cmd.ReferenceUnorderedAccess(*inst->GetSkinnedPositionBuffer(frame.GetIndex())),
+      .skinned_norm_buf_idx = prepass_cmd.ReferenceUnorderedAccess(*inst->GetSkinnedNormalBuffer(frame.GetIndex())),
+      .skinned_tan_buf_idx = prepass_cmd.ReferenceUnorderedAccess(*inst->GetSkinnedTangentBuffer(frame.GetIndex())),
+      .vtx_count = static_cast<std::uint32_t>(mesh->GetVertexCount())
+    });
 
-    prepass_cmd.SetShaderResource(WAND_PARAM(VertexSkinningDrawParams, vtx_buf_idx),
-      *frame_packet.buffer_views[original_vertex_buf_local_idx]);
-    prepass_cmd.SetShaderResource(WAND_PARAM(VertexSkinningDrawParams, norm_buf_idx),
-      *frame_packet.buffer_views[original_normal_buf_local_idx]);
-    prepass_cmd.SetShaderResource(WAND_PARAM(VertexSkinningDrawParams, tan_buf_idx),
-      *frame_packet.buffer_views[original_tangent_buf_local_idx]);
-    prepass_cmd.SetShaderResource(WAND_PARAM(VertexSkinningDrawParams, bone_weight_buf_idx),
-      *frame_packet.buffer_views[geom_batch.bone_weight_buf_local_idx]);
-    prepass_cmd.SetShaderResource(WAND_PARAM(VertexSkinningDrawParams, bone_idx_buf_idx),
-      *frame_packet.buffer_views[geom_batch.bone_idx_buf_local_idx]);
-    prepass_cmd.SetShaderResource(WAND_PARAM(VertexSkinningDrawParams, bone_buf_idx),
-      *frame_packet.buffer_views[bone_matrix_buf_local_idx]);
-    prepass_cmd.SetUnorderedAccess(WAND_PARAM(VertexSkinningDrawParams, skinned_vtx_buf_idx),
-      *frame_packet.buffer_views[geom_batch.pos_buf_local_idx]);
-    prepass_cmd.SetUnorderedAccess(WAND_PARAM(VertexSkinningDrawParams, skinned_norm_buf_idx),
-      *frame_packet.buffer_views[geom_batch.norm_buf_local_idx]);
-    prepass_cmd.SetUnorderedAccess(WAND_PARAM(VertexSkinningDrawParams, skinned_tan_buf_idx),
-      *frame_packet.buffer_views[geom_batch.tan_buf_local_idx]);
-    prepass_cmd.SetPipelineParameter(WAND_PARAM(VertexSkinningDrawParams, vtx_count), geom_batch.vtx_count);
     prepass_cmd.Dispatch(
-      static_cast<UINT>(std::ceil(static_cast<float>(geom_batch.vtx_count) / static_cast<float>(SKINNING_CS_THREADS))),
-      1, 1);
+      static_cast<UINT>(
+        std::ceil(static_cast<float>(mesh->GetVertexCount()) / static_cast<float>(SKINNING_CS_THREADS))), 1, 1);
   }
 
   if (frame_packet.draw_irradiance_map) {
@@ -1114,16 +1105,14 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     prepass_cmd.SetScissorRects(std::span{&irradiance_scissor, 1});
     prepass_cmd.ClearRenderTarget(*frame_packet.irradiance_map, std::array{0.F, 0.F, 0.F, 1.F}, {});
 
-    auto const& cube_geom = frame_packet.geom_batches[frame_packet.cube_geom_local_idx];
-
     prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, meshlet_buf_idx),
-      *frame_packet.buffer_views[cube_geom.meshlet_buf_local_idx]);
+      *frame_packet.cube_mesh->GetMeshletBuffer());
     prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, vertex_idx_buf_idx),
-      *frame_packet.buffer_views[cube_geom.vtx_idx_buf_local_idx]);
+      *frame_packet.cube_mesh->GetVertexIndexBuffer());
     prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, prim_idx_buf_idx),
-      *frame_packet.buffer_views[cube_geom.prim_idx_buf_local_idx]);
+      *frame_packet.cube_mesh->GetPrimitiveIndexBuffer());
     prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, pos_buf_idx),
-      *frame_packet.buffer_views[cube_geom.pos_buf_local_idx]);
+      *frame_packet.cube_mesh->GetPositionBuffer());
     prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, environment_map_idx),
       *frame_packet.skybox_cubemap);
     prepass_cmd.SetPipelineParameter(WAND_PARAM(IrradianceDrawParams, bi_clamp_samp_idx),
@@ -1146,15 +1135,14 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
   if (frame_packet.draw_prefiltered_env_map) {
     prepass_cmd.SetPipelineState(*envmap_prefilter_pso_);
     prepass_cmd.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    auto const& cube_geom = frame_packet.geom_batches[frame_packet.cube_geom_local_idx];
     prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, meshlet_buf_idx),
-      *frame_packet.buffer_views[cube_geom.meshlet_buf_local_idx]);
+      *frame_packet.cube_mesh->GetMeshletBuffer());
     prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, vertex_idx_buf_idx),
-      *frame_packet.buffer_views[cube_geom.vtx_idx_buf_local_idx]);
+      *frame_packet.cube_mesh->GetVertexIndexBuffer());
     prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, prim_idx_buf_idx),
-      *frame_packet.buffer_views[cube_geom.prim_idx_buf_local_idx]);
+      *frame_packet.cube_mesh->GetPrimitiveIndexBuffer());
     prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, pos_buf_idx),
-      *frame_packet.buffer_views[cube_geom.pos_buf_local_idx]);
+      *frame_packet.cube_mesh->GetPositionBuffer());
     prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, env_map_idx),
       *frame_packet.skybox_cubemap);
     prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, tri_clamp_samp_idx),
@@ -1343,74 +1331,39 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, prev_jitter_y),
       prepared_cam.prev_jitter_ndc[1]);
 
-    for (auto const& geom_batch : frame_packet.geom_batches) {
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, pos_buf_idx),
-        *frame_packet.buffer_views[geom_batch.pos_buf_local_idx]);
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, norm_buf_idx),
-        *frame_packet.buffer_views[geom_batch.norm_buf_local_idx]);
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, tan_buf_idx),
-        *frame_packet.buffer_views[geom_batch.tan_buf_local_idx]);
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, uv_buf_idx),
-        *frame_packet.buffer_views[geom_batch.uv_buf_local_idx]);
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, vertex_idx_buf_idx),
-        *frame_packet.buffer_views[geom_batch.vtx_idx_buf_local_idx]);
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, prim_idx_buf_idx),
-        *frame_packet.buffer_views[geom_batch.prim_idx_buf_local_idx]);
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, meshlet_buf_idx),
-        *frame_packet.buffer_views[geom_batch.meshlet_buf_local_idx]);
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, cull_data_buf_idx),
-        *frame_packet.buffer_views[geom_batch.cull_data_buf_local_idx]);
-      cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, idx32), geom_batch.idx32);
+    for (auto const& inst : frame_packet.mesh_instances) {
+      auto& per_inst_cb = AcquirePerInstanceConstantBuffer(frame_idx);
+      SetPerInstanceConstants(per_inst_cb, inst.local_to_world_mtx, cam_view.view_mtx, cam_view.proj_mtx,
+        inst.prev_local_to_world_mtx, inst.max_abs_scaling, inst.disable_meshlet_culling);
 
-      if (geom_batch.skinning_data_local_idx != kFramePacketInvalidIdx) {
-        if (auto const& skinning_data = frame_packet.skinning_data[geom_batch.skinning_data_local_idx];
-          skinning_data.prev_frame_vertex_buf_local_idx != kFramePacketInvalidIdx) {
-          cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, prev_frame_pos_buf_idx),
-            *frame_packet.buffer_views[skinning_data.prev_frame_vertex_buf_local_idx]);
-        } else {
-          cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, prev_frame_pos_buf_idx),
-            INVALID_RES_IDX);
-        }
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, pos_buf_idx), *inst.streams.pos);
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, norm_buf_idx), *inst.streams.norm);
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, tan_buf_idx), *inst.streams.tan);
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, uv_buf_idx), *inst.mesh->GetUvBuffer());
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, vertex_idx_buf_idx), *inst.mesh->GetVertexIndexBuffer());
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, prim_idx_buf_idx), *inst.mesh->GetPrimitiveIndexBuffer());
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, meshlet_buf_idx), *inst.mesh->GetMeshletBuffer());
+      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, cull_data_buf_idx), *inst.mesh->GetCullDataBuffer());
+      cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, idx32), inst.mesh->Has32BitIndices());
+
+      if (inst.streams.prev_pos) {
+        cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, prev_frame_pos_buf_idx), *inst.streams.prev_pos);
       } else {
-        cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, prev_frame_pos_buf_idx),
-          INVALID_RES_IDX);
+        cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, prev_frame_pos_buf_idx), INVALID_RES_IDX);
       }
 
-      auto const instances = std::span{frame_packet.instance_data}.subspan(geom_batch.first_instance,
-        geom_batch.instance_count);
+      cam_cmd.SetConstantBuffer(WAND_PARAM(GBufferDrawParams, per_inst_cb_idx), *per_inst_cb.GetBufferView());
 
-      auto const mtl_groups = std::span{frame_packet.mtl_slot_groups}.subspan(geom_batch.first_mtl_group,
-        geom_batch.mtl_group_count);
-
-      for (auto const& instance : instances) {
-        auto& per_inst_cb{AcquirePerInstanceConstantBuffer(frame_idx)};
-        SetPerInstanceConstants(per_inst_cb, instance.local_to_world_mtx, cam_view.view_mtx, cam_view.proj_mtx,
-          instance.prev_local_to_world_mtx, instance.max_abs_scaling,
-          geom_batch.skinning_data_local_idx != kFramePacketInvalidIdx);
-        cam_cmd.SetConstantBuffer(WAND_PARAM(GBufferDrawParams, per_inst_cb_idx),
-          *per_inst_cb.GetBufferView());
-
-        for (auto const& mtl_group : mtl_groups) {
-          auto const inst_mtl_local_idx = instance.first_mtl + mtl_group.mtl_slot;
-          auto const& mtl_buf_local_idx{frame_packet.instance_materials[inst_mtl_local_idx]};
-
-          if (mtl_buf_local_idx == kFramePacketInvalidIdx) {
-            continue;
-          }
-
-          cam_cmd.SetConstantBuffer(WAND_PARAM(GBufferDrawParams, mtl_idx),
-            *frame_packet.buffer_views[mtl_buf_local_idx]);
-
-          auto const submeshes = std::span{frame_packet.submesh_data}.subspan(mtl_group.first_submesh,
-            mtl_group.submesh_count);
-
-          for (auto const& submesh : submeshes) {
-            DrawSubmesh(submesh, WAND_PARAM(GBufferDrawParams, meshlet_count),
-              WAND_PARAM(GBufferDrawParams, meshlet_offset),
-              WAND_PARAM(GBufferDrawParams, base_vertex),
-              cam_cmd);
-          }
+      for (auto const& sm : inst.mesh->GetSubmeshes()) {
+        if (sm.mtl_idx >= inst.materials.size() || !inst.materials[sm.mtl_idx]) {
+          continue;
         }
+
+        auto const& mtl = *inst.materials[sm.mtl_idx];
+        cam_cmd.SetConstantBuffer(WAND_PARAM(GBufferDrawParams, mtl_idx), *mtl.GetBufferView());
+
+        DrawSubmesh(sm, WAND_PARAM(GBufferDrawParams, meshlet_count), WAND_PARAM(GBufferDrawParams, meshlet_offset),
+          WAND_PARAM(GBufferDrawParams, base_vertex), cam_cmd);
       }
     }
 
@@ -1584,15 +1537,11 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
         std::array{static_cast<wand::Texture const*>(color_hdr_rt->GetColorTex().get())}.data(), 1
       }, depth_rt->GetDepthStencilTex().get());
 
-      auto const& cube_geom = frame_packet.geom_batches[frame_packet.cube_geom_local_idx];
-
-      cam_cmd.SetPipelineParameter(wand::ParamField<SkyboxDrawParams>{}, SkyboxDrawParams{
-        .pos_buf_idx = cam_cmd.ReferenceShaderResource(*frame_packet.buffer_views[cube_geom.pos_buf_local_idx]),
-        .vertex_idx_buf_idx = cam_cmd.ReferenceShaderResource(
-          *frame_packet.buffer_views[cube_geom.vtx_idx_buf_local_idx]),
-        .prim_idx_buf_idx = cam_cmd.ReferenceShaderResource(
-          *frame_packet.buffer_views[cube_geom.prim_idx_buf_local_idx]),
-        .meshlet_buf_idx = cam_cmd.ReferenceShaderResource(*frame_packet.buffer_views[cube_geom.meshlet_buf_local_idx]),
+      cam_cmd.SetPipelineParameter(wand::ParamField<SkyboxDrawParams>{}, {
+        .pos_buf_idx = cam_cmd.ReferenceShaderResource(*frame_packet.cube_mesh->GetPositionBuffer()),
+        .vertex_idx_buf_idx = cam_cmd.ReferenceShaderResource(*frame_packet.cube_mesh->GetVertexIndexBuffer()),
+        .prim_idx_buf_idx = cam_cmd.ReferenceShaderResource(*frame_packet.cube_mesh->GetPrimitiveIndexBuffer()),
+        .meshlet_buf_idx = cam_cmd.ReferenceShaderResource(*frame_packet.cube_mesh->GetMeshletBuffer()),
         .per_frame_cb_idx = cam_cmd.ReferenceConstantBuffer(*view_ctx.per_frame_cb),
         .per_view_cb_idx = cam_cmd.ReferenceConstantBuffer(*view_ctx.per_view_cb),
         .cubemap_idx = cam_cmd.ReferenceShaderResource(*frame_packet.skybox_cubemap),
@@ -1605,7 +1554,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     // TAA resolve
 
     {
-      auto& accum_tex = *frame_packet.textures[extracted_cam.accum_tex_local_idx];
+      auto& accum_tex = *extracted_cam.accum_rt->GetColorTex();
       auto const& accum_tex_desc = accum_tex.GetDesc();
 
       auto const taa_rt = rt_pool_->Acquire(RenderTarget::Desc{
@@ -1646,7 +1595,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // Post-processing pass
 
-    auto const* const post_process_input_tex{frame_packet.textures[extracted_cam.accum_tex_local_idx].get()};
+    auto const* const post_process_input_tex = extracted_cam.accum_rt->GetColorTex().get();
 
     cam_cmd.SetViewports(std::span{&cam_view.viewport, 1});
     cam_cmd.SetScissorRects(std::span{&cam_view.scissor, 1});
@@ -1819,143 +1768,39 @@ auto SceneRenderer::SetGamma(f32 const gamma) noexcept -> void {
 }
 
 
-auto SceneRenderer::FindOrAddBufferViewInPacket(wand::SharedDeviceHandle<wand::BufferView> const& buf,
-                                                ExtractedFrameData& packet) -> std::uint32_t {
-  std::uint32_t idx;
-
-  if (auto const it{std::ranges::find(packet.buffer_views, buf)}; it != std::ranges::end(packet.buffer_views)) {
-    idx = static_cast<uint32_t>(it - packet.buffer_views.begin());
-  } else {
-    idx = static_cast<uint32_t>(packet.buffer_views.size());
-    packet.buffer_views.emplace_back(buf);
-  }
-
-  return idx;
-}
-
-
-auto SceneRenderer::FindOrAddTextureInPacket(
-  wand::SharedDeviceHandle<wand::Texture> const& tex,
-  ExtractedFrameData& packet
-) -> std::uint32_t {
-  std::uint32_t idx;
-
-  if (auto const it{std::ranges::find(packet.textures, tex)}; it != std::ranges::end(packet.textures)) {
-    idx = static_cast<uint32_t>(it - packet.textures.begin());
-  } else {
-    idx = static_cast<uint32_t>(packet.textures.size());
-    packet.textures.emplace_back(tex);
-  }
-
-  return idx;
-}
-
-
-auto SceneRenderer::AddMeshToPacket(
-  Mesh& mesh,
-  RenderFrame& frame,
-  wand::CommandList& cmd,
-  ExtractedFrameData& packet
-) const -> std::uint32_t {
-  auto const [render_mesh, is_new] = resource_registry_->CreateOrGetMesh(mesh.GetId(), frame.GetDeferredReleaseQueue());
-
-  if (is_new || mesh.GetRevision() != render_mesh->GetRevision()) {
-    SyncMesh(mesh, *render_mesh, frame, cmd);
-  }
-
-  auto const ret = static_cast<unsigned>(packet.geom_batches.size());
-
-  auto const pos_buf_local_idx{FindOrAddBufferViewInPacket(render_mesh->GetPositionBuffer(), packet)};
-  auto const norm_buf_local_idx{FindOrAddBufferViewInPacket(render_mesh->GetNormalBuffer(), packet)};
-  auto const tan_buf_local_idx{FindOrAddBufferViewInPacket(render_mesh->GetTangentBuffer(), packet)};
-  auto const uv_buf_local_idx{FindOrAddBufferViewInPacket(render_mesh->GetUvBuffer(), packet)};
-  auto const meshlet_buf_local_idx{FindOrAddBufferViewInPacket(render_mesh->GetMeshletBuffer(), packet)};
-  auto const vtx_idx_buf_local_idx{FindOrAddBufferViewInPacket(render_mesh->GetVertexIndexBuffer(), packet)};
-  auto const prim_idx_buf_local_idx{FindOrAddBufferViewInPacket(render_mesh->GetPrimitiveIndexBuffer(), packet)};
-  auto const cull_data_buf_local_idx{FindOrAddBufferViewInPacket(render_mesh->GetCullDataBuffer(), packet)};
-
-  auto const& bone_weight_buf = render_mesh->GetBoneWeightBuffer();
-  auto const bone_weight_buf_local_idx = bone_weight_buf
-                                           ? FindOrAddBufferViewInPacket(bone_weight_buf, packet)
-                                           : kFramePacketInvalidIdx;
-
-  auto const& bone_idx_buf = render_mesh->GetBoneIndexBuffer();
-  auto const bone_idx_buf_local_idx = bone_idx_buf
-                                        ? FindOrAddBufferViewInPacket(bone_idx_buf, packet)
-                                        : kFramePacketInvalidIdx;
-
-  auto const mtl_slots = mesh.GetMaterialSlots();
-  auto const submeshes = mesh.GetSubmeshes();
-
-  auto const first_mtl_group = static_cast<unsigned>(packet.mtl_slot_groups.size());
-  auto mtl_group_count = 0u;
-
-  for (auto i = 0u; i < static_cast<unsigned>(mtl_slots.size()); ++i) {
-    auto first_submesh = static_cast<unsigned>(packet.submesh_data.size());
-    auto submesh_count = 0u;
-
-    for (auto const& submesh : submeshes) {
-      if (submesh.GetMaterialIndex() == i) {
-        packet.submesh_data.emplace_back(submesh.GetFirstMeshlet(), submesh.GetMeshletCount(),
-          submesh.GetBaseVertex(), submesh.GetBounds());
-
-        ++submesh_count;
-      }
-    }
-
-    if (submesh_count != 0) {
-      packet.mtl_slot_groups.emplace_back(i, first_submesh, submesh_count);
-      ++mtl_group_count;
-    }
-  }
-
-  // Deliberately setting instance_count to 0, as it will be set later when instances are added.
-  // Skinning data is also set to invalid. It will be patched when extracting skinned meshes.
-  packet.geom_batches.emplace_back(pos_buf_local_idx, norm_buf_local_idx, tan_buf_local_idx, uv_buf_local_idx,
-    bone_weight_buf_local_idx, bone_idx_buf_local_idx, meshlet_buf_local_idx, vtx_idx_buf_local_idx,
-    prim_idx_buf_local_idx, cull_data_buf_local_idx, first_mtl_group, mtl_group_count,
-    static_cast<unsigned>(packet.instance_data.size()), 0u, kFramePacketInvalidIdx,
-    mesh.GetBounds(), static_cast<unsigned>(mesh.GetVertexCount()), mesh.GetId(), mesh.Has32BitVertexIndices());
-
-  return ret;
-}
-
-
-auto SceneRenderer::FindOrAddMeshInPacket(
-  Mesh& mesh,
-  RenderFrame& frame,
-  wand::CommandList& cmd,
-  ExtractedFrameData& packet
-) -> std::uint32_t {
-  if (auto const it{std::ranges::find(packet.geom_batches, mesh.GetId(), &GeometryBatch::src_mesh_id)};
-    it != std::ranges::end(packet.geom_batches)) {
-    return static_cast<std::uint32_t>(it - std::ranges::begin(packet.geom_batches));
-  }
-
-  return AddMeshToPacket(mesh, frame, cmd, packet);
-}
-
-
-auto SceneRenderer::AddMeshComponentToPacket(
+auto SceneRenderer::ResolveMaterials(
   MeshComponentBase const& comp,
-  GeometryBatch& geom_batch,
-  Matrix4 const& prev_local_to_world_mtx,
+  RenderMeshInstanceState& instance_state,
+  std::uint64_t const frame_number,
   UploadArena& upload_arena,
   DeferredReleaseQueue& release_queue,
-  wand::CommandList& cmd,
-  ExtractedFrameData& packet
+  wand::CommandList& cmd
 ) const -> void {
-  auto const& materials = comp.GetMaterials();
-  auto const first_mtl = static_cast<unsigned>(packet.instance_materials.size());
-  auto const mtl_count = static_cast<unsigned>(materials.size());
+  // Copy the rendering representation of the referenced materials to the instance state.
 
-  for (auto const& mtl_ref : materials) {
+  instance_state.materials.clear();
+
+  for (auto const& mtl_ref : comp.GetMaterials()) {
     auto const mtl = mtl_ref.Observe();
 
+    // We still need a placeholder null if the material slot is empty.
+
     if (!mtl) {
-      packet.instance_materials.emplace_back(kFramePacketInvalidIdx);
+      instance_state.materials.emplace_back(nullptr);
       continue;
     }
+
+    auto const [render_mtl, is_new] = resource_registry_->CreateOrGetMaterial(mtl->GetId(), release_queue);
+
+    // Shortcut so that we don't have to do expensive texture resolutions just to determine whether we need to sync the material.
+    if (render_mtl->GetLastSyncedFrame() == frame_number) {
+      instance_state.materials.emplace_back(render_mtl);
+      continue;
+    }
+
+    // Check whether we need to sync the material.
+    // Either the material revision changed or the textures referenced by the material changed.
+    // To check the latter case, we have to resolve the textures.
 
     std::array const textures{
       mtl->GetBaseColorMap().Observe(),
@@ -1981,30 +1826,19 @@ auto SceneRenderer::AddMeshComponentToPacket(
 
       resolved.obj_ids[i] = tex->GetId();
       resolved.srv_indices[i] = gpu_tex->GetShaderResource();
-
-      // Return ignored because index is irrelevant, we call this only to make sure the packet contains the textures
-      // the material references.
-      std::ignore = FindOrAddTextureInPacket(gpu_tex, packet);
     }
 
-    auto const [render_mtl, is_new] = resource_registry_->CreateOrGetMaterial(mtl->GetId(), release_queue);
+    // Sync the material if needed
 
     if (is_new || mtl->GetRevision() != render_mtl->GetRevision() || resolved.obj_ids != render_mtl->GetTextureIds()) {
       SyncMaterial(*mtl, resolved, *render_mtl, upload_arena, cmd);
     }
 
-    packet.instance_materials.emplace_back(FindOrAddBufferViewInPacket(render_mtl->GetBufferView(), packet));
+    instance_state.materials.emplace_back(render_mtl);
+
+    // Mark the material as synced.
+    render_mtl->SetLastSyncFrame(frame_number);
   }
-
-  auto const& transform{comp.GetEntity()->GetTransform()};
-  auto const local_to_world_mtx{transform.GetLocalToWorldMatrix()};
-  auto const scaling{transform.GetWorldScale()};
-  auto const max_abs_scale{std::max({std::abs(scaling[0]), std::abs(scaling[1]), std::abs(scaling[2])})};
-
-  // We place instances linearly and keep incrementing the instance count of the associated batch.
-  // The caller can create an instance list for a batch by repeatedly calling this function for all instances in-order.
-  packet.instance_data.emplace_back(local_to_world_mtx, prev_local_to_world_mtx, max_abs_scale, first_mtl, mtl_count);
-  ++geom_batch.instance_count;
 }
 
 
@@ -2069,25 +1903,50 @@ auto SceneRenderer::SyncMesh(
   auto const mesh_data = mesh.GetData();
   assert(mesh_data);
 
-  render_mesh.Init(*device_, frame.GetDeferredReleaseQueue(), mesh_data->positions.size(), mesh_data->meshlets.size(),
-    mesh_data->vertex_indices.size(), mesh_data->triangle_indices.size(), mesh_data->cull_data.size(),
-    !mesh_data->bone_weights.empty());
+  auto submeshes = mesh.GetSubmeshes();
 
-  auto const to_vec4{
-    [](std::span<Vector3 const> const vectors, float const component4,
-       std::vector<Vector4>& out) -> std::vector<Vector4>& {
-      out.reserve(vectors.size());
-      out.clear();
+  auto render_submeshes = std::vector<RenderSubmesh>{};
+  render_submeshes.reserve(submeshes.size());
+  std::ranges::transform(submeshes, std::back_inserter(render_submeshes), [](Submesh const& sm) {
+    return RenderSubmesh{
+      .first_meshlet = sm.GetFirstMeshlet(),
+      .meshlet_count = sm.GetMeshletCount(),
+      .base_vertex = sm.GetBaseVertex(),
+      .mtl_idx = sm.GetMaterialIndex()
+    };
+  });
 
-      std::ranges::transform(vectors, std::back_inserter(out), [component4](Vector3 const vec3) {
-        return Vector4{vec3, component4};
-      });
+  auto bones = mesh.GetBones();
 
-      return out;
-    }
+  auto inv_bind_matrices = std::vector<Matrix4>{};
+  inv_bind_matrices.reserve(bones.size());
+  std::ranges::transform(bones, std::back_inserter(inv_bind_matrices), &MeshBone::inverse_bind_mtx);
+
+  render_mesh.Init(*device_, frame.GetDeferredReleaseQueue(), RenderMeshDesc{
+    .vertex_count = mesh_data->positions.size(),
+    .meshlet_count = mesh_data->meshlets.size(),
+    .vtx_idx_byte_count = mesh_data->vertex_indices.size(),
+    .prim_idx_count = mesh_data->triangle_indices.size(),
+    .cull_data_count = mesh_data->cull_data.size(),
+    .submeshes = render_submeshes,
+    .inverse_bind_matrices = inv_bind_matrices,
+    .allocate_skinning_buffers = !mesh_data->bone_weights.empty(),
+    .idx32 = mesh.Has32BitVertexIndices()
+  });
+
+  auto const to_vec4 = [](std::span<Vector3 const> const vectors, float const component4,
+                          std::vector<Vector4>& out) -> std::vector<Vector4>& {
+    out.reserve(vectors.size());
+    out.clear();
+
+    std::ranges::transform(vectors, std::back_inserter(out), [component4](Vector3 const vec3) {
+      return Vector4{vec3, component4};
+    });
+
+    return out;
   };
 
-  std::vector<Vector4> vec4_buf;
+  auto vec4_buf = std::vector<Vector4>{};
 
   frame.GetUploadArena().UploadBuffer(cmd, render_mesh.GetPositionBuffer(), 0,
     as_bytes(std::span{(to_vec4(mesh_data->positions, 1, vec4_buf))}));
@@ -2139,18 +1998,19 @@ auto SceneRenderer::SyncMesh(
 }
 
 
-auto SceneRenderer::SyncStaticInstance(StaticMeshComponent const& comp, StaticRenderMeshInstance& inst) -> void {
+auto SceneRenderer::ResetStaticInstance(StaticMeshComponent const& comp, StaticRenderMeshInstance& inst) -> void {
   auto const mesh = comp.GetMesh();
   assert(mesh);
 
   auto& state = inst.GetState();
   state.src_mesh_id = mesh->GetId();
   state.src_mesh_rev = mesh->GetRevision();
+  // Treat mesh as changed, reset history
   state.prev_frame_transform = comp.GetEntity()->GetTransform().GetLocalToWorldMatrix();
 }
 
 
-auto SceneRenderer::SyncSkinnedInstance(
+auto SceneRenderer::ResetSkinnedInstance(
   SkinnedMeshComponent const& comp,
   SkinnedRenderMeshInstance& inst,
   DeferredReleaseQueue& release_queue
@@ -3050,61 +2910,36 @@ auto SceneRenderer::RecordDepthOnlyPass(ExtractedFrameData const& frame_packet, 
     view.near_plane, view.far_plane, static_cast<int>(view.viewport.Width), static_cast<int>(view.viewport.Height));
   cmd.SetConstantBuffer(WAND_PARAM(DepthOnlyDrawParams, per_view_cb_idx), *per_view_cb.GetBufferView());
 
-  for (auto const& geom_batch : frame_packet.geom_batches) {
-    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, pos_buf_idx),
-      *frame_packet.buffer_views[geom_batch.pos_buf_local_idx]);
-    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, uv_buf_idx),
-      *frame_packet.buffer_views[geom_batch.uv_buf_local_idx]);
-    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, vertex_idx_buf_idx),
-      *frame_packet.buffer_views[geom_batch.vtx_idx_buf_local_idx]);
-    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, prim_idx_buf_idx),
-      *frame_packet.buffer_views[geom_batch.prim_idx_buf_local_idx]);
-    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, meshlet_buf_idx),
-      *frame_packet.buffer_views[geom_batch.meshlet_buf_local_idx]);
-    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, cull_data_buf_idx),
-      *frame_packet.buffer_views[geom_batch.cull_data_buf_local_idx]);
-    cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, idx32), geom_batch.idx32);
+  for (auto const& inst : frame_packet.mesh_instances) {
+    auto& per_inst_cb = AcquirePerInstanceConstantBuffer(frame.GetIndex());
+    SetPerInstanceConstants(per_inst_cb, inst.local_to_world_mtx, view.view_mtx, view.proj_mtx, {},
+      inst.max_abs_scaling, inst.disable_meshlet_culling);
 
-    auto const instances = std::span{frame_packet.instance_data}.subspan(geom_batch.first_instance,
-      geom_batch.instance_count);
+    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, pos_buf_idx), *inst.streams.pos);
+    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, uv_buf_idx), *inst.mesh->GetUvBuffer());
+    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, vertex_idx_buf_idx), *inst.mesh->GetVertexIndexBuffer());
+    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, prim_idx_buf_idx), *inst.mesh->GetPrimitiveIndexBuffer());
+    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, meshlet_buf_idx), *inst.mesh->GetMeshletBuffer());
+    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, cull_data_buf_idx), *inst.mesh->GetCullDataBuffer());
+    cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, idx32), inst.mesh->Has32BitIndices());
 
-    auto const mtl_groups = std::span{frame_packet.mtl_slot_groups}.subspan(geom_batch.first_mtl_group,
-      geom_batch.mtl_group_count);
+    cmd.SetConstantBuffer(WAND_PARAM(DepthOnlyDrawParams, per_inst_cb_idx), *per_inst_cb.GetBufferView());
 
-    for (auto const& instance : instances) {
-      auto& per_inst_cb{AcquirePerInstanceConstantBuffer(frame.GetIndex())};
-      SetPerInstanceConstants(per_inst_cb, instance.local_to_world_mtx, view.view_mtx, view.proj_mtx, {},
-        instance.max_abs_scaling, geom_batch.skinning_data_local_idx != kFramePacketInvalidIdx);
-      cmd.SetConstantBuffer(WAND_PARAM(DepthOnlyDrawParams, per_inst_cb_idx),
-        *per_inst_cb.GetBufferView());
-
-      for (auto const& mtl_group : mtl_groups) {
-        auto const inst_mtl_local_idx = instance.first_mtl + mtl_group.mtl_slot;
-        auto const& mtl_buf_local_idx{frame_packet.instance_materials[inst_mtl_local_idx]};
-
-        if (mtl_buf_local_idx == kFramePacketInvalidIdx) {
-          continue;
-        }
-
-        cmd.SetConstantBuffer(WAND_PARAM(DepthOnlyDrawParams, mtl_idx),
-          *frame_packet.buffer_views[mtl_buf_local_idx]);
-
-        auto const submeshes = std::span{frame_packet.submesh_data}.subspan(mtl_group.first_submesh,
-          mtl_group.submesh_count);
-
-        for (auto const& submesh : submeshes) {
-          DrawSubmesh(submesh, WAND_PARAM(DepthOnlyDrawParams, meshlet_count),
-            WAND_PARAM(DepthOnlyDrawParams, meshlet_offset),
-            WAND_PARAM(DepthOnlyDrawParams, base_vertex),
-            cmd);
-        }
+    for (auto const& sm : inst.mesh->GetSubmeshes()) {
+      if (sm.mtl_idx >= inst.materials.size() || !inst.materials[sm.mtl_idx]) {
+        continue;
       }
+
+      cmd.SetConstantBuffer(WAND_PARAM(DepthOnlyDrawParams, mtl_idx), *inst.materials[sm.mtl_idx]->GetBufferView());
+
+      DrawSubmesh(sm, WAND_PARAM(DepthOnlyDrawParams, meshlet_count), WAND_PARAM(DepthOnlyDrawParams, meshlet_offset),
+        WAND_PARAM(DepthOnlyDrawParams, base_vertex), cmd);
     }
   }
 }
 
 
-auto SceneRenderer::DrawSubmesh(SubmeshData const& submesh,
+auto SceneRenderer::DrawSubmesh(RenderSubmesh const& submesh,
                                 std::optional<wand::ParamField<UINT>> const meshlet_count_param_idx,
                                 std::optional<wand::ParamField<UINT>> const meshlet_offset_param_idx,
                                 std::optional<wand::ParamField<UINT>> const base_vertex_param_idx,
