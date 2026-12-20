@@ -9,6 +9,7 @@
 
 #include <wand/wand.hpp>
 
+#include "mesh_extractor.hpp"
 #include "skinning_extractor.hpp"
 #include "rendering/constant_buffer.hpp"
 #include "rendering/scene_snapshot.hpp"
@@ -22,7 +23,6 @@
 #include "sorcery/Bounds.hpp"
 #include "sorcery/Color.hpp"
 #include "sorcery/Math.hpp"
-#include "sorcery/object_id.hpp"
 #include "sorcery/host/rendering/view.hpp"
 #include "sorcery/rendering/Camera.hpp"
 #include "sorcery/rendering/config.hpp"
@@ -30,29 +30,13 @@
 #include "sorcery/scene/LightComponents.hpp"
 
 
-namespace sorcery {
-class Cubemap;
-class Material;
-class Mesh;
-class MeshComponentBase;
-class StaticMeshComponent;
-class SkinnedMeshComponent;
-
-
-namespace rendering {
-class RenderInstanceRegistry;
-class RenderResourceRegistry;
-class RenderMaterial;
+namespace sorcery::rendering {
 class RenderMesh;
-class RenderTexture;
-struct RenderMeshInstanceState;
-class StaticRenderMeshInstance;
-class SkinnedRenderMeshInstance;
 class TextureResolver;
 class MeshResolver;
+class MaterialResolver;
 class InstanceResolver;
 class RenderFrame;
-class UploadArena;
 class RenderWorld;
 struct RenderSubmesh;
 
@@ -89,10 +73,9 @@ public:
   SORCERYAPI SceneRenderer(
     wand::GraphicsDevice& device,
     TemporaryRenderTargetPool& rt_pool,
-    RenderResourceRegistry& render_resource_registry,
-    RenderInstanceRegistry& render_instance_registry,
     TextureResolver& tex_resolver,
     MeshResolver& mesh_resolver,
+    MaterialResolver& mtl_resolver,
     InstanceResolver& instance_resolver
   );
   SceneRenderer(SceneRenderer const&) = delete;
@@ -195,25 +178,6 @@ private:
 
   struct GizmoDrawData {
     std::uint64_t line_count;
-  };
-
-
-  struct VertexStreams {
-    wand::BufferView const* pos;
-    wand::BufferView const* norm;
-    wand::BufferView const* tan;
-    wand::BufferView const* prev_pos;
-  };
-
-
-  struct MeshInstance {
-    RenderMesh const* mesh;
-    VertexStreams streams;
-    std::span<RenderMaterial const* const> materials;
-    Matrix4 local_to_world_mtx;
-    Matrix4 prev_local_to_world_mtx;
-    float max_abs_scaling;
-    bool disable_meshlet_culling;
   };
 
 
@@ -350,35 +314,11 @@ private:
   };
 
 
-  struct ResolvedMaterialTextures {
-    std::array<ObjectId, 7> obj_ids{};
-    std::array<std::uint32_t, 7> srv_indices{};
-  };
-
-
-  auto ResolveMaterials(
-    MeshComponentBase const& comp,
-    RenderMeshInstanceState& instance_state,
-    std::uint64_t frame_number,
-    UploadArena& upload_arena,
-    DeferredReleaseQueue& release_queue,
-    wand::CommandList& cmd
-  ) const -> void;
-
   [[nodiscard]] static
   auto FindOrAddRenderTargetInPacket(
     std::shared_ptr<RenderTarget> const& rt,
     ExtractedFrameData& packet
   ) -> std::uint32_t;
-
-  static
-  auto SyncMaterial(
-    Material const& mtl,
-    ResolvedMaterialTextures const& textures,
-    RenderMaterial& render_mtl,
-    UploadArena& upload_arena,
-    wand::CommandList& cmd
-  ) -> void;
 
   [[nodiscard]] static
   auto CalculateCameraShadowCascadeBoundaries(
@@ -566,11 +506,8 @@ private:
 
   ObserverPtr<wand::GraphicsDevice> device_;
   ObserverPtr<TemporaryRenderTargetPool> rt_pool_;
-  ObserverPtr<RenderResourceRegistry> resource_registry_;
-  ObserverPtr<RenderInstanceRegistry> instance_registry_;
   ObserverPtr<TextureResolver> tex_resolver_;
   ObserverPtr<MeshResolver> mesh_resolver_;
-  ObserverPtr<InstanceResolver> instance_resolver_;
 
   std::array<MappedConstantBuffer<ShaderPerFrameConstants>, kFramesInFlight> per_frame_cbs_{
     MappedConstantBuffer<ShaderPerFrameConstants>{*device_},
@@ -626,7 +563,8 @@ private:
   std::vector<ShaderVisibleLight> shader_visible_lights_;
   std::vector<ShaderPositionalLightShadow> shader_pos_shadows_;
 
-  SkinningExtractor skinning_extractor_{*instance_resolver_, *mesh_resolver_};
+  SkinningExtractor skinning_extractor_;
+  MeshExtractor mesh_extractor_;
 
   SsaoPass ssao_pass_;
 
@@ -663,6 +601,5 @@ private:
 
 constexpr auto SceneRenderer::GetMaxShadowCascadeCount() noexcept -> unsigned {
   return MAX_CASCADE_COUNT;
-}
 }
 }

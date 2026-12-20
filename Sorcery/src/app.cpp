@@ -8,6 +8,7 @@
 
 #include "rendering/frame_scheduler.hpp"
 #include "rendering/instance_resolver.hpp"
+#include "rendering/material_resolver.hpp"
 #include "rendering/mesh_resolver.hpp"
 #include "rendering/render_instance_registry.hpp"
 #include "rendering/render_resource_registry.hpp"
@@ -113,10 +114,10 @@ struct App::Data {
   rendering::RenderInstanceRegistry render_instance_registry{object_registry};
   rendering::TextureResolver texture_resolver{*graphics_device, render_resource_registry};
   rendering::MeshResolver mesh_resolver{*graphics_device, render_resource_registry};
+  rendering::MaterialResolver material_resolver{*graphics_device, render_resource_registry, texture_resolver};
   rendering::InstanceResolver instance_resolver{*graphics_device, render_instance_registry};
   rendering::SceneRenderer scene_renderer{
-    *graphics_device, rt_pool, render_resource_registry, render_instance_registry, texture_resolver, mesh_resolver,
-    instance_resolver
+    *graphics_device, rt_pool, texture_resolver, mesh_resolver, material_resolver, instance_resolver
   };
   AssetManager asset_manager{job_system};
   rendering::ViewList views;

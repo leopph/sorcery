@@ -162,6 +162,8 @@
     <ClCompile Include="src\rendering\deferred_release_queue.cpp" />
     <ClCompile Include="src\rendering\dxgi_format.cpp" />
     <ClCompile Include="src\rendering\instance_resolver.cpp" />
+    <ClCompile Include="src\rendering\material_resolver.cpp" />
+    <ClCompile Include="src\rendering\mesh_extractor.cpp" />
     <ClCompile Include="src\rendering\mesh_resolver.cpp" />
     <ClCompile Include="src\rendering\projection_utils.cpp" />
     <ClCompile Include="src\rendering\render_world.cpp" />
@@ -247,6 +249,8 @@
     <ClInclude Include="include\sorcery\assets\animation_clip.hpp" />
     <ClInclude Include="src\animation_helpers.hpp" />
     <ClInclude Include="src\rendering\instance_resolver.hpp" />
+    <ClInclude Include="src\rendering\material_resolver.hpp" />
+    <ClInclude Include="src\rendering\mesh_extractor.hpp" />
     <ClInclude Include="src\rendering\mesh_resolver.hpp" />
     <ClInclude Include="src\rendering\scene_snapshot.hpp" />
     <ClInclude Include="src\rendering\skinning_extractor.hpp" />

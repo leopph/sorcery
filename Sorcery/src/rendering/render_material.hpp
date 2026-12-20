@@ -38,8 +38,8 @@ public:
   auto ReleaseInto(DeferredReleaseQueue& queue) const -> void;
 
   [[nodiscard]]
-  auto GetLastSyncedFrame() const -> std::optional<std::uint64_t>;
-  auto SetLastSyncFrame(std::uint64_t frame) -> void;
+  auto GetLastResolvedFrameNumber() const -> std::optional<std::uint64_t>;
+  auto SetLastResolvedFrameNumber(std::uint64_t frame) -> void;
 
 private:
   wand::SharedDeviceHandle<wand::BufferView> cb_;

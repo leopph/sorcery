@@ -40,12 +40,12 @@ auto RenderMaterial::ReleaseInto(DeferredReleaseQueue& queue) const -> void {
 }
 
 
-auto RenderMaterial::GetLastSyncedFrame() const -> std::optional<std::uint64_t> {
+auto RenderMaterial::GetLastResolvedFrameNumber() const -> std::optional<std::uint64_t> {
   return last_synced_frame_;
 }
 
 
-auto RenderMaterial::SetLastSyncFrame(std::uint64_t frame) -> void {
+auto RenderMaterial::SetLastResolvedFrameNumber(std::uint64_t frame) -> void {
   last_synced_frame_ = frame;
 }
 }

@@ -154,18 +154,6 @@ namespace {
 
 
 [[nodiscard]]
-auto ToShaderBlendMode(MaterialBlendMode const mode) -> int {
-  switch (mode) {
-    case MaterialBlendMode::kOpaque: return BLEND_MODE_OPAQUE;
-    case MaterialBlendMode::kAlphaClip: return BLEND_MODE_ALPHA_CLIP;
-  }
-
-  assert(false && "Invalid material blend mode.");
-  return BLEND_MODE_OPAQUE;
-}
-
-
-[[nodiscard]]
 auto ToShaderLightType(LightComponent::Type const type) -> int {
   switch (type) {
     case LightComponent::Type::Directional: return LIGHT_DIRECTIONAL;
@@ -242,19 +230,17 @@ auto EnsureStructuredBufferCapacity(
 SceneRenderer::SceneRenderer(
   wand::GraphicsDevice& device,
   TemporaryRenderTargetPool& rt_pool,
-  RenderResourceRegistry& render_resource_registry,
-  RenderInstanceRegistry& render_instance_registry,
   TextureResolver& tex_resolver,
   MeshResolver& mesh_resolver,
+  MaterialResolver& mtl_resolver,
   InstanceResolver& instance_resolver
 ) :
   device_{&device},
   rt_pool_{&rt_pool},
-  resource_registry_{&render_resource_registry},
-  instance_registry_{&render_instance_registry},
   tex_resolver_{&tex_resolver},
   mesh_resolver_{&mesh_resolver},
-  instance_resolver_{&instance_resolver},
+  skinning_extractor_{instance_resolver, mesh_resolver},
+  mesh_extractor_{instance_resolver, mesh_resolver, mtl_resolver},
   ssao_pass_{*device_, *rt_pool_} {
   dir_shadow_map_arr_ = std::make_unique<ShadowMapArray>(device_.Get(), kDepthFormat, 4096, MAX_CASCADE_COUNT);
   dir_shadow_map_arr_->GetTex()->SetDebugName(L"Directional Shadow Map Array");
@@ -458,106 +444,10 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
   auto const cube_mesh = App::Instance().GetAssetManager().GetCubeMesh().Get();
   packet.cube_mesh = &mesh_resolver_->Resolve(*cube_mesh, frame.GetUploadArena(), frame.GetDeferredReleaseQueue(), cmd);
 
-  // Extract static mesh components
+  // Extract mesh drawing data
+  mesh_extractor_.Extract(render_world, frame, cmd, packet.mesh_instances);
 
-  for (auto const comp : render_world.GetStaticMeshComponents()) {
-    auto const mesh = comp->GetMesh().Observe();
-
-    // Components without a mesh are skipped.
-    if (!mesh) {
-      continue;
-    }
-
-    auto& render_inst = instance_resolver_->Resolve(*comp, frame.GetDeferredReleaseQueue());
-    auto& inst_state = render_inst.GetState();
-    auto& render_mesh = mesh_resolver_->Resolve(*mesh, frame.GetUploadArena(), frame.GetDeferredReleaseQueue(), cmd);
-
-    // Update the instance state
-
-    ResolveMaterials(*comp, inst_state, frame.GetNumber(), frame.GetUploadArena(), frame.GetDeferredReleaseQueue(),
-      cmd);
-
-    auto const& transform = comp->GetEntity()->GetTransform();
-    auto const local_to_world_mtx = transform.GetLocalToWorldMatrix();
-    auto const scaling = transform.GetWorldScale();
-    auto const max_abs_scale = std::max({std::abs(scaling[0]), std::abs(scaling[1]), std::abs(scaling[2])});
-
-    auto const streams = VertexStreams{
-      .pos = render_mesh.GetPositionBuffer().get(),
-      .norm = render_mesh.GetNormalBuffer().get(),
-      .tan = render_mesh.GetTangentBuffer().get(),
-      .prev_pos = nullptr
-    };
-
-    // Add the intance to the packet
-    packet.mesh_instances.emplace_back(&render_mesh, streams, inst_state.materials, local_to_world_mtx,
-      inst_state.prev_frame_transform, max_abs_scale, false);
-
-    // Update the previous frame transform.
-    inst_state.prev_frame_transform = local_to_world_mtx;
-  }
-
-  // Extract skinned mesh components
-
-  for (auto const comp : render_world.GetSkinnedMeshComponents()) {
-    auto const mesh = comp->GetMesh().Observe();
-
-    if (!mesh) {
-      continue;
-    }
-
-    auto& render_inst = instance_resolver_->Resolve(*comp, frame.GetDeferredReleaseQueue());
-    auto& inst_state = render_inst.GetState();
-    auto& render_mesh = mesh_resolver_->Resolve(*mesh, frame.GetUploadArena(), frame.GetDeferredReleaseQueue(), cmd);
-
-    // Update the instance state
-
-    ResolveMaterials(*comp, inst_state, frame.GetNumber(), frame.GetUploadArena(), frame.GetDeferredReleaseQueue(),
-      cmd);
-
-    auto const& transform = comp->GetEntity()->GetTransform();
-    auto const local_to_world_mtx = transform.GetLocalToWorldMatrix();
-    auto const scaling = transform.GetWorldScale();
-    auto const max_abs_scale = std::max({std::abs(scaling[0]), std::abs(scaling[1]), std::abs(scaling[2])});
-
-    if (!mesh->IsSkinned()) {
-      // If the mesh is not skinned, we can treat it as if was static.
-
-      auto const streams = VertexStreams{
-        .pos = render_mesh.GetPositionBuffer().get(),
-        .norm = render_mesh.GetNormalBuffer().get(),
-        .tan = render_mesh.GetTangentBuffer().get(),
-        .prev_pos = nullptr
-      };
-
-      // Add the intance to the packet with static streams
-      packet.mesh_instances.emplace_back(&render_mesh, streams, inst_state.materials, local_to_world_mtx,
-        inst_state.prev_frame_transform, max_abs_scale, false);
-      // Update the previous frame transform.
-      inst_state.prev_frame_transform = local_to_world_mtx;
-      continue;
-    }
-
-    // For skinned meshes, we also extract skinning data as well as compose a different set of vertex streams that includes the skinned buffers and the previous frame positions.
-
-    auto const last_skinning_frame = render_inst.GetLastSkinnedFrameNumber(frame.GetPreviousIndex());
-    auto prev_skinned_pos_buf = last_skinning_frame && *last_skinning_frame + 1 == frame.GetNumber()
-                                  ? render_inst.GetSkinnedPositionBuffer(frame.GetPreviousIndex()).get()
-                                  : static_cast<wand::BufferView const*>(nullptr);
-
-    auto const streams = VertexStreams{
-      .pos = render_inst.GetSkinnedPositionBuffer(frame.GetIndex()).get(),
-      .norm = render_inst.GetSkinnedNormalBuffer(frame.GetIndex()).get(),
-      .tan = render_inst.GetSkinnedTangentBuffer(frame.GetIndex()).get(),
-      .prev_pos = prev_skinned_pos_buf
-    };
-
-    // Add the intance to the packet with skinned streams
-    packet.mesh_instances.emplace_back(&render_mesh, streams, inst_state.materials, local_to_world_mtx,
-      inst_state.prev_frame_transform, max_abs_scale, true);
-  }
-
-  // Extract skinning datas
+  // Extract skinning data
   skinning_extractor_.Extract(render_world, frame, cmd, packet.skinning_instances);
 
   // Extract view data
@@ -1718,80 +1608,6 @@ auto SceneRenderer::SetGamma(f32 const gamma) noexcept -> void {
 }
 
 
-auto SceneRenderer::ResolveMaterials(
-  MeshComponentBase const& comp,
-  RenderMeshInstanceState& instance_state,
-  std::uint64_t const frame_number,
-  UploadArena& upload_arena,
-  DeferredReleaseQueue& release_queue,
-  wand::CommandList& cmd
-) const -> void {
-  // Copy the rendering representation of the referenced materials to the instance state.
-
-  instance_state.materials.clear();
-
-  for (auto const& mtl_ref : comp.GetMaterials()) {
-    auto const mtl = mtl_ref.Observe();
-
-    // We still need a placeholder null if the material slot is empty.
-
-    if (!mtl) {
-      instance_state.materials.emplace_back(nullptr);
-      continue;
-    }
-
-    auto const [render_mtl, is_new] = resource_registry_->CreateOrGetMaterial(mtl->GetId(), release_queue);
-
-    // Shortcut so that we don't have to do expensive texture resolutions just to determine whether we need to sync the material.
-    if (render_mtl->GetLastSyncedFrame() == frame_number) {
-      instance_state.materials.emplace_back(render_mtl);
-      continue;
-    }
-
-    // Check whether we need to sync the material.
-    // Either the material revision changed or the textures referenced by the material changed.
-    // To check the latter case, we have to resolve the textures.
-
-    std::array const textures{
-      mtl->GetBaseColorMap().Observe(),
-      mtl->GetMetallicMap().Observe(),
-      mtl->GetRoughnessMap().Observe(),
-      mtl->GetAoMap().Observe(),
-      mtl->GetNormalMap().Observe(),
-      mtl->GetOpacityMap().Observe(),
-      mtl->GetEmissiveMap().Observe()
-    };
-
-    ResolvedMaterialTextures resolved;
-    resolved.srv_indices.fill(INVALID_RES_IDX);
-
-    for (auto i = 0uz; i < textures.size(); ++i) {
-      auto const tex = textures[i];
-
-      if (!tex) {
-        continue;
-      }
-
-      auto const gpu_tex = tex_resolver_->Resolve(*tex, upload_arena, release_queue, cmd);
-
-      resolved.obj_ids[i] = tex->GetId();
-      resolved.srv_indices[i] = gpu_tex->GetShaderResource();
-    }
-
-    // Sync the material if needed
-
-    if (is_new || mtl->GetRevision() != render_mtl->GetRevision() || resolved.obj_ids != render_mtl->GetTextureIds()) {
-      SyncMaterial(*mtl, resolved, *render_mtl, upload_arena, cmd);
-    }
-
-    instance_state.materials.emplace_back(render_mtl);
-
-    // Mark the material as synced.
-    render_mtl->SetLastSyncFrame(frame_number);
-  }
-}
-
-
 auto SceneRenderer::FindOrAddRenderTargetInPacket(std::shared_ptr<RenderTarget> const& rt,
                                                   ExtractedFrameData& packet) -> std::uint32_t {
   std::uint32_t idx;
@@ -1804,43 +1620,6 @@ auto SceneRenderer::FindOrAddRenderTargetInPacket(std::shared_ptr<RenderTarget> 
   }
 
   return idx;
-}
-
-
-auto SceneRenderer::SyncMaterial(
-  Material const& mtl,
-  ResolvedMaterialTextures const& textures,
-  RenderMaterial& render_mtl,
-  UploadArena& upload_arena,
-  wand::CommandList& cmd
-) -> void {
-  ShaderMaterial const shader_mtl{
-    .base_color = mtl.GetBaseColorVector(),
-    .base_color_map_idx = textures.srv_indices[0],
-    .emissive = mtl.GetEmissiveColorVector() * mtl.GetEmissiveIntensity(),
-    .emissive_map_idx = textures.srv_indices[6],
-    .metallic = mtl.GetMetallic(),
-    .metallic_map_idx = textures.srv_indices[1],
-    .roughness = mtl.GetRoughness(),
-    .roughness_map_idx = textures.srv_indices[2],
-    .ao = mtl.GetAo(),
-    .ao_map_idx = textures.srv_indices[3],
-    .normal_map_idx = textures.srv_indices[4],
-    .opacity_map_idx = textures.srv_indices[5],
-    .alpha_threshold = mtl.GetAlphaThreshold(),
-    .blend_mode = ToShaderBlendMode(mtl.GetBlendMode()),
-    .opacity = mtl.GetOpacity(),
-    .opacity_channel = mtl.GetOpacityChannel(),
-    .uv_scale = mtl.GetUvScale(),
-    .uv_offset = mtl.GetUvOffset()
-  };
-
-  upload_arena.UploadBuffer(cmd, render_mtl.GetBufferView(), 0, std::span{
-    reinterpret_cast<std::byte const*>(&shader_mtl), sizeof(shader_mtl)
-  });
-
-  render_mtl.SetRevision(mtl.GetRevision());
-  render_mtl.SetTextureIds(textures.obj_ids);
 }
 
 
