@@ -59,7 +59,6 @@
 #include "rendering/shaders/generated/Debug/ssr_vs.h"
 #include "rendering/shaders/generated/Debug/taa_resolve_ps.h"
 #include "rendering/shaders/generated/Debug/taa_resolve_vs.h"
-#include "rendering/shaders/generated/Debug/vtx_skinning_cs.h"
 #else
 #include "rendering/shaders/generated/Release//envmap_prefilter_ms.h"
 #include "rendering/shaders/generated/Release//envmap_prefilter_ps.h"
@@ -87,7 +86,6 @@
 #include "rendering/shaders/generated/Release/ssr_vs.h"
 #include "rendering/shaders/generated/Release/taa_resolve_ps.h"
 #include "rendering/shaders/generated/Release/taa_resolve_vs.h"
-#include "rendering/shaders/generated/Release/vtx_skinning_cs.h"
 #endif
 
 
@@ -240,6 +238,7 @@ SceneRenderer::SceneRenderer(
   mesh_resolver_{&mesh_resolver},
   skinning_extractor_{instance_resolver, mesh_resolver},
   mesh_extractor_{instance_resolver, mesh_resolver, mtl_resolver},
+  skinning_pass_{device},
   ssao_pass_{*device_, *rt_pool_} {
   dir_shadow_map_arr_ = std::make_unique<ShadowMapArray>(device_.Get(), kDepthFormat, 4096, MAX_CASCADE_COUNT);
   dir_shadow_map_arr_->GetTex()->SetDebugName(L"Directional Shadow Map Array");
@@ -370,9 +369,6 @@ SceneRenderer::SceneRenderer(
     }
   }, sizeof(TaaResolveDrawParams) / 4);
 
-  vtx_skinning_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
-    .cs = CD3DX12_SHADER_BYTECODE{&g_vtx_skinning_cs_bytes, ARRAYSIZE(g_vtx_skinning_cs_bytes)}
-  }, sizeof(VertexSkinningDrawParams) / 4);
 
   irradiance_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
     .ps = CD3DX12_SHADER_BYTECODE{&g_irradiance_ps_bytes, ARRAYSIZE(g_irradiance_ps_bytes)},
@@ -422,7 +418,6 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
   packet.cam_data.clear();
   packet.render_targets.clear();
   packet.mesh_instances.clear();
-  packet.skinning_instances.clear();
 
   // Extract lights
 
@@ -588,31 +583,7 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
 
   auto& frame_packet = frame_packets_[frame.GetIndex()];
 
-  // Compute bone matrices for skinning and stage them for upload.
-
-  for (auto const& [inst, mesh, world_to_local_mtx] : frame_packet.skinning_instances) {
-    auto const inv_bind_matrices = mesh->GetInverseBindMatrices();
-    auto const bone_transforms = inst->BoneTransforms();
-
-    // Update bone matrices
-
-    auto bone_matrices = std::vector<Matrix4>(inv_bind_matrices.size());
-
-    for (auto i = 0uz; i < inv_bind_matrices.size(); i++) {
-      if (i >= bone_transforms.size() || !bone_transforms[i]) {
-        bone_matrices[i] = Matrix4::Identity();
-        continue;
-      }
-
-      bone_matrices[i] = inv_bind_matrices[i] * *bone_transforms[i] * world_to_local_mtx;
-    }
-
-    frame.GetUploadArena().UploadBuffer(cmd, inst->GetBoneMatrixBuffer(frame.GetIndex()), 0,
-      as_bytes(std::span{bone_matrices}));
-  }
-
-  // SSAO
-
+  skinning_pass_.PrepareFrame(cmd, frame, frame_packet.skinning_instances);
   ssao_pass_.PrepareFrame(cmd, frame, frame_packet.ssao_data);
 
   // Upload lights
@@ -903,28 +874,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     prepass_cmd.ClearRenderTarget(*rt->GetColorTex(), rt->GetDesc().color_clear_value, {});
   });
 
-  if (!frame_packet.skinning_instances.empty()) {
-    prepass_cmd.SetPipelineState(*vtx_skinning_pso_);
-  }
-
-  for (auto& [inst, mesh, world_to_local_mtx] : frame_packet.skinning_instances) {
-    prepass_cmd.SetPipelineParameter(wand::ParamField<VertexSkinningDrawParams>{}, {
-      .vtx_buf_idx = prepass_cmd.ReferenceShaderResource(*mesh->GetPositionBuffer()),
-      .norm_buf_idx = prepass_cmd.ReferenceShaderResource(*mesh->GetNormalBuffer()),
-      .tan_buf_idx = prepass_cmd.ReferenceShaderResource(*mesh->GetTangentBuffer()),
-      .bone_weight_buf_idx = prepass_cmd.ReferenceShaderResource(*mesh->GetBoneWeightBuffer()),
-      .bone_idx_buf_idx = prepass_cmd.ReferenceShaderResource(*mesh->GetBoneIndexBuffer()),
-      .bone_buf_idx = prepass_cmd.ReferenceShaderResource(*inst->GetBoneMatrixBuffer(frame.GetIndex())),
-      .skinned_vtx_buf_idx = prepass_cmd.ReferenceUnorderedAccess(*inst->GetSkinnedPositionBuffer(frame.GetIndex())),
-      .skinned_norm_buf_idx = prepass_cmd.ReferenceUnorderedAccess(*inst->GetSkinnedNormalBuffer(frame.GetIndex())),
-      .skinned_tan_buf_idx = prepass_cmd.ReferenceUnorderedAccess(*inst->GetSkinnedTangentBuffer(frame.GetIndex())),
-      .vtx_count = static_cast<std::uint32_t>(mesh->GetVertexCount())
-    });
-
-    prepass_cmd.Dispatch(
-      static_cast<UINT>(
-        std::ceil(static_cast<float>(mesh->GetVertexCount()) / static_cast<float>(SKINNING_CS_THREADS))), 1, 1);
-  }
+  skinning_pass_.Record(prepass_cmd, frame, frame_packet.skinning_instances);
 
   if (frame_packet.draw_irradiance_map) {
     auto const& irradiance_map_desc{frame_packet.irradiance_map->GetDesc()};

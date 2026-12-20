@@ -19,6 +19,7 @@
 #include "rendering/temporary_render_target_pool.hpp"
 #include "rendering/extractors/mesh_extractor.hpp"
 #include "rendering/extractors/skinning_extractor.hpp"
+#include "rendering/passes/skinning_pass.hpp"
 #include "rendering/passes/ssao_pass.hpp"
 #include "sorcery/Bounds.hpp"
 #include "sorcery/Color.hpp"
@@ -542,7 +543,6 @@ private:
   wand::SharedDeviceHandle<wand::PipelineState> ssr_compose_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> ssr_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> taa_pso_;
-  wand::SharedDeviceHandle<wand::PipelineState> vtx_skinning_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> irradiance_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> envmap_prefilter_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> brdf_integration_pso_;
@@ -566,6 +566,7 @@ private:
   SkinningExtractor skinning_extractor_;
   MeshExtractor mesh_extractor_;
 
+  SkinningPass skinning_pass_;
   SsaoPass ssao_pass_;
 
   UINT next_per_instance_cb_idx_{0};
