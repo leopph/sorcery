@@ -161,11 +161,14 @@
     <ClCompile Include="src\rendering\command_list_pool.cpp" />
     <ClCompile Include="src\rendering\deferred_release_queue.cpp" />
     <ClCompile Include="src\rendering\dxgi_format.cpp" />
+    <ClCompile Include="src\rendering\instance_resolver.cpp" />
+    <ClCompile Include="src\rendering\mesh_resolver.cpp" />
     <ClCompile Include="src\rendering\projection_utils.cpp" />
     <ClCompile Include="src\rendering\render_world.cpp" />
     <ClCompile Include="src\rendering\render_texture.cpp" />
     <ClCompile Include="src\rendering\shadow_map_array.cpp" />
     <ClCompile Include="src\rendering\frame_scheduler.cpp" />
+    <ClCompile Include="src\rendering\skinning_extractor.cpp" />
     <ClCompile Include="src\rendering\ssao_pass.cpp" />
     <ClCompile Include="src\rendering\upload_arena.cpp" />
     <ClCompile Include="src\rendering\render_frame.cpp" />
@@ -243,6 +246,10 @@
     <ClInclude Include="include\sorcery\world.hpp" />
     <ClInclude Include="include\sorcery\assets\animation_clip.hpp" />
     <ClInclude Include="src\animation_helpers.hpp" />
+    <ClInclude Include="src\rendering\instance_resolver.hpp" />
+    <ClInclude Include="src\rendering\mesh_resolver.hpp" />
+    <ClInclude Include="src\rendering\scene_snapshot.hpp" />
+    <ClInclude Include="src\rendering\skinning_extractor.hpp" />
     <ClInclude Include="src\rendering\ssao_params.hpp" />
     <ClInclude Include="include\sorcery\io_helpers.hpp" />
     <ClInclude Include="include\sorcery\material_blend_mode.hpp" />

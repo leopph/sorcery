@@ -9,7 +9,9 @@
 
 #include <wand/wand.hpp>
 
+#include "skinning_extractor.hpp"
 #include "rendering/constant_buffer.hpp"
+#include "rendering/scene_snapshot.hpp"
 #include "rendering/ShadowCascadeBoundary.hpp"
 #include "rendering/shadow_atlas.hpp"
 #include "rendering/shadow_map_array.hpp"
@@ -20,7 +22,6 @@
 #include "sorcery/Bounds.hpp"
 #include "sorcery/Color.hpp"
 #include "sorcery/Math.hpp"
-#include "sorcery/mesh_data.hpp"
 #include "sorcery/object_id.hpp"
 #include "sorcery/host/rendering/view.hpp"
 #include "sorcery/rendering/Camera.hpp"
@@ -48,6 +49,8 @@ struct RenderMeshInstanceState;
 class StaticRenderMeshInstance;
 class SkinnedRenderMeshInstance;
 class TextureResolver;
+class MeshResolver;
+class InstanceResolver;
 class RenderFrame;
 class UploadArena;
 class RenderWorld;
@@ -88,7 +91,9 @@ public:
     TemporaryRenderTargetPool& rt_pool,
     RenderResourceRegistry& render_resource_registry,
     RenderInstanceRegistry& render_instance_registry,
-    TextureResolver& tex_resolver
+    TextureResolver& tex_resolver,
+    MeshResolver& mesh_resolver,
+    InstanceResolver& instance_resolver
   );
   SceneRenderer(SceneRenderer const&) = delete;
   SceneRenderer(SceneRenderer&&) = delete;
@@ -209,13 +214,6 @@ private:
     Matrix4 prev_local_to_world_mtx;
     float max_abs_scaling;
     bool disable_meshlet_culling;
-  };
-
-
-  struct SkinningInstance {
-    SkinnedRenderMeshInstance const* skinned_instance;
-    RenderMesh const* mesh;
-    Matrix4 world_to_local_mtx;
   };
 
 
@@ -381,25 +379,6 @@ private:
     UploadArena& upload_arena,
     wand::CommandList& cmd
   ) -> void;
-
-  auto SyncMesh(
-    Mesh& mesh,
-    RenderMesh& render_mesh,
-    RenderFrame& frame,
-    wand::CommandList& cmd
-  ) const -> void;
-
-  static
-  auto ResetStaticInstance(
-    StaticMeshComponent const& comp,
-    StaticRenderMeshInstance& inst
-  ) -> void;
-
-  auto ResetSkinnedInstance(
-    SkinnedMeshComponent const& comp,
-    SkinnedRenderMeshInstance& inst,
-    DeferredReleaseQueue& release_queue
-  ) const -> void;
 
   [[nodiscard]] static
   auto CalculateCameraShadowCascadeBoundaries(
@@ -590,6 +569,8 @@ private:
   ObserverPtr<RenderResourceRegistry> resource_registry_;
   ObserverPtr<RenderInstanceRegistry> instance_registry_;
   ObserverPtr<TextureResolver> tex_resolver_;
+  ObserverPtr<MeshResolver> mesh_resolver_;
+  ObserverPtr<InstanceResolver> instance_resolver_;
 
   std::array<MappedConstantBuffer<ShaderPerFrameConstants>, kFramesInFlight> per_frame_cbs_{
     MappedConstantBuffer<ShaderPerFrameConstants>{*device_},
@@ -644,6 +625,8 @@ private:
   std::vector<ShaderLight> shader_lights_;
   std::vector<ShaderVisibleLight> shader_visible_lights_;
   std::vector<ShaderPositionalLightShadow> shader_pos_shadows_;
+
+  SkinningExtractor skinning_extractor_{*instance_resolver_, *mesh_resolver_};
 
   SsaoPass ssao_pass_;
 

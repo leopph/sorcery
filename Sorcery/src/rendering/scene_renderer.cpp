@@ -14,6 +14,8 @@
 
 #include "animation_helpers.hpp"
 #include "random.hpp"
+#include "rendering/instance_resolver.hpp"
+#include "rendering/mesh_resolver.hpp"
 #include "rendering/projection_utils.hpp"
 #include "rendering/render_instance_registry.hpp"
 #include "rendering/render_resource_registry.hpp"
@@ -242,13 +244,17 @@ SceneRenderer::SceneRenderer(
   TemporaryRenderTargetPool& rt_pool,
   RenderResourceRegistry& render_resource_registry,
   RenderInstanceRegistry& render_instance_registry,
-  TextureResolver& tex_resolver
+  TextureResolver& tex_resolver,
+  MeshResolver& mesh_resolver,
+  InstanceResolver& instance_resolver
 ) :
   device_{&device},
   rt_pool_{&rt_pool},
   resource_registry_{&render_resource_registry},
   instance_registry_{&render_instance_registry},
   tex_resolver_{&tex_resolver},
+  mesh_resolver_{&mesh_resolver},
+  instance_resolver_{&instance_resolver},
   ssao_pass_{*device_, *rt_pool_} {
   dir_shadow_map_arr_ = std::make_unique<ShadowMapArray>(device_.Get(), kDepthFormat, 4096, MAX_CASCADE_COUNT);
   dir_shadow_map_arr_->GetTex()->SetDebugName(L"Directional Shadow Map Array");
@@ -450,15 +456,7 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
   // Add the default cube mesh to the packet. Used for a couple of passes conditionally.
 
   auto const cube_mesh = App::Instance().GetAssetManager().GetCubeMesh().Get();
-
-  auto const [cube_render_mesh, cube_mesh_is_new] = resource_registry_->CreateOrGetMesh(cube_mesh->GetId(),
-    frame.GetDeferredReleaseQueue());
-
-  if (cube_mesh_is_new || cube_mesh->GetRevision() != cube_render_mesh->GetRevision()) {
-    SyncMesh(*cube_mesh, *cube_render_mesh, frame, cmd);
-  }
-
-  packet.cube_mesh = cube_render_mesh.Get();
+  packet.cube_mesh = &mesh_resolver_->Resolve(*cube_mesh, frame.GetUploadArena(), frame.GetDeferredReleaseQueue(), cmd);
 
   // Extract static mesh components
 
@@ -470,25 +468,14 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
       continue;
     }
 
-    auto const [render_inst, inst_is_new] = instance_registry_->CreateOrGetStaticInstance(comp->GetId(),
-      frame.GetDeferredReleaseQueue());
-    auto& inst_state = render_inst->GetState();
-
-    if (inst_is_new || inst_state.src_mesh_id != mesh->GetId() || inst_state.src_mesh_rev != mesh->GetRevision()) {
-      ResetStaticInstance(*comp, *render_inst);
-    }
+    auto& render_inst = instance_resolver_->Resolve(*comp, frame.GetDeferredReleaseQueue());
+    auto& inst_state = render_inst.GetState();
+    auto& render_mesh = mesh_resolver_->Resolve(*mesh, frame.GetUploadArena(), frame.GetDeferredReleaseQueue(), cmd);
 
     // Update the instance state
 
     ResolveMaterials(*comp, inst_state, frame.GetNumber(), frame.GetUploadArena(), frame.GetDeferredReleaseQueue(),
       cmd);
-
-    auto const [render_mesh, mesh_is_new] = resource_registry_->CreateOrGetMesh(mesh->GetId(),
-      frame.GetDeferredReleaseQueue());
-
-    if (mesh_is_new || mesh->GetRevision() != render_mesh->GetRevision()) {
-      SyncMesh(*mesh, *render_mesh, frame, cmd);
-    }
 
     auto const& transform = comp->GetEntity()->GetTransform();
     auto const local_to_world_mtx = transform.GetLocalToWorldMatrix();
@@ -496,14 +483,14 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
     auto const max_abs_scale = std::max({std::abs(scaling[0]), std::abs(scaling[1]), std::abs(scaling[2])});
 
     auto const streams = VertexStreams{
-      .pos = render_mesh->GetPositionBuffer().get(),
-      .norm = render_mesh->GetNormalBuffer().get(),
-      .tan = render_mesh->GetTangentBuffer().get(),
+      .pos = render_mesh.GetPositionBuffer().get(),
+      .norm = render_mesh.GetNormalBuffer().get(),
+      .tan = render_mesh.GetTangentBuffer().get(),
       .prev_pos = nullptr
     };
 
     // Add the intance to the packet
-    packet.mesh_instances.emplace_back(render_mesh.Get(), streams, inst_state.materials, local_to_world_mtx,
+    packet.mesh_instances.emplace_back(&render_mesh, streams, inst_state.materials, local_to_world_mtx,
       inst_state.prev_frame_transform, max_abs_scale, false);
 
     // Update the previous frame transform.
@@ -519,25 +506,14 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
       continue;
     }
 
-    auto const [render_inst, is_new] = instance_registry_->CreateOrGetSkinnedInstance(comp->GetId(),
-      frame.GetDeferredReleaseQueue());
-    auto& inst_state = render_inst->GetState();
-
-    if (is_new || inst_state.src_mesh_id != mesh->GetId() || inst_state.src_mesh_rev != mesh->GetRevision()) {
-      ResetSkinnedInstance(*comp, *render_inst, frame.GetDeferredReleaseQueue());
-    }
+    auto& render_inst = instance_resolver_->Resolve(*comp, frame.GetDeferredReleaseQueue());
+    auto& inst_state = render_inst.GetState();
+    auto& render_mesh = mesh_resolver_->Resolve(*mesh, frame.GetUploadArena(), frame.GetDeferredReleaseQueue(), cmd);
 
     // Update the instance state
 
     ResolveMaterials(*comp, inst_state, frame.GetNumber(), frame.GetUploadArena(), frame.GetDeferredReleaseQueue(),
       cmd);
-
-    auto const [render_mesh, mesh_is_new] = resource_registry_->CreateOrGetMesh(mesh->GetId(),
-      frame.GetDeferredReleaseQueue());
-
-    if (mesh_is_new || mesh->GetRevision() != render_mesh->GetRevision()) {
-      SyncMesh(*mesh, *render_mesh, frame, cmd);
-    }
 
     auto const& transform = comp->GetEntity()->GetTransform();
     auto const local_to_world_mtx = transform.GetLocalToWorldMatrix();
@@ -548,14 +524,14 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
       // If the mesh is not skinned, we can treat it as if was static.
 
       auto const streams = VertexStreams{
-        .pos = render_mesh->GetPositionBuffer().get(),
-        .norm = render_mesh->GetNormalBuffer().get(),
-        .tan = render_mesh->GetTangentBuffer().get(),
+        .pos = render_mesh.GetPositionBuffer().get(),
+        .norm = render_mesh.GetNormalBuffer().get(),
+        .tan = render_mesh.GetTangentBuffer().get(),
         .prev_pos = nullptr
       };
 
       // Add the intance to the packet with static streams
-      packet.mesh_instances.emplace_back(render_mesh.Get(), streams, inst_state.materials, local_to_world_mtx,
+      packet.mesh_instances.emplace_back(&render_mesh, streams, inst_state.materials, local_to_world_mtx,
         inst_state.prev_frame_transform, max_abs_scale, false);
       // Update the previous frame transform.
       inst_state.prev_frame_transform = local_to_world_mtx;
@@ -564,51 +540,25 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
 
     // For skinned meshes, we also extract skinning data as well as compose a different set of vertex streams that includes the skinned buffers and the previous frame positions.
 
-    auto const last_skinning_frame = render_inst->GetLastSkinningFrame();
-    auto const prev_skinning_valid = last_skinning_frame && *last_skinning_frame + 1 == frame.GetNumber();
-    auto prev_skinned_pos_buf = prev_skinning_valid
-                                  ? render_inst->GetSkinnedPositionBuffer(frame.GetPreviousIndex()).get()
+    auto const last_skinning_frame = render_inst.GetLastSkinnedFrameNumber(frame.GetPreviousIndex());
+    auto prev_skinned_pos_buf = last_skinning_frame && *last_skinning_frame + 1 == frame.GetNumber()
+                                  ? render_inst.GetSkinnedPositionBuffer(frame.GetPreviousIndex()).get()
                                   : static_cast<wand::BufferView const*>(nullptr);
 
     auto const streams = VertexStreams{
-      .pos = render_inst->GetSkinnedPositionBuffer(frame.GetIndex()).get(),
-      .norm = render_inst->GetSkinnedNormalBuffer(frame.GetIndex()).get(),
-      .tan = render_inst->GetSkinnedTangentBuffer(frame.GetIndex()).get(),
+      .pos = render_inst.GetSkinnedPositionBuffer(frame.GetIndex()).get(),
+      .norm = render_inst.GetSkinnedNormalBuffer(frame.GetIndex()).get(),
+      .tan = render_inst.GetSkinnedTangentBuffer(frame.GetIndex()).get(),
       .prev_pos = prev_skinned_pos_buf
     };
 
     // Add the intance to the packet with skinned streams
-    packet.mesh_instances.emplace_back(render_mesh.Get(), streams, inst_state.materials, local_to_world_mtx,
+    packet.mesh_instances.emplace_back(&render_mesh, streams, inst_state.materials, local_to_world_mtx,
       inst_state.prev_frame_transform, max_abs_scale, true);
-
-    // Update the previous frame transform.
-    inst_state.prev_frame_transform = local_to_world_mtx;
-
-    // Extract bone transforms
-
-    auto& bone_transforms = render_inst->BoneTransforms();
-    bone_transforms.clear();
-
-    auto const mesh_bone_count = render_mesh->GetInverseBindMatrices().size();
-    auto const bone_transform_comps = comp->GetBoneTransforms();
-
-    for (auto i = 0uz; i < mesh_bone_count; ++i) {
-      if (i >= bone_transform_comps.size()) {
-        bone_transforms.emplace_back(std::nullopt);
-        continue;
-      }
-
-      auto const bone_transform = bone_transform_comps[i].Get();
-      bone_transforms.emplace_back(bone_transform
-                                     ? std::make_optional(bone_transform->GetLocalToWorldMatrix())
-                                     : std::nullopt);
-    }
-
-    packet.skinning_instances.emplace_back(render_inst.Get(), render_mesh.Get(), local_to_world_mtx.Inverse());
-
-    // Mark the previous skinned vertices as valid for the next frame.
-    render_inst->SetLastSkinningFrame(frame.GetNumber());
   }
+
+  // Extract skinning datas
+  skinning_extractor_.Extract(render_world, frame, cmd, packet.skinning_instances);
 
   // Extract view data
 
@@ -1891,143 +1841,6 @@ auto SceneRenderer::SyncMaterial(
 
   render_mtl.SetRevision(mtl.GetRevision());
   render_mtl.SetTextureIds(textures.obj_ids);
-}
-
-
-auto SceneRenderer::SyncMesh(
-  Mesh& mesh,
-  RenderMesh& render_mesh,
-  RenderFrame& frame,
-  wand::CommandList& cmd
-) const -> void {
-  auto const mesh_data = mesh.GetData();
-  assert(mesh_data);
-
-  auto submeshes = mesh.GetSubmeshes();
-
-  auto render_submeshes = std::vector<RenderSubmesh>{};
-  render_submeshes.reserve(submeshes.size());
-  std::ranges::transform(submeshes, std::back_inserter(render_submeshes), [](Submesh const& sm) {
-    return RenderSubmesh{
-      .first_meshlet = sm.GetFirstMeshlet(),
-      .meshlet_count = sm.GetMeshletCount(),
-      .base_vertex = sm.GetBaseVertex(),
-      .mtl_idx = sm.GetMaterialIndex()
-    };
-  });
-
-  auto bones = mesh.GetBones();
-
-  auto inv_bind_matrices = std::vector<Matrix4>{};
-  inv_bind_matrices.reserve(bones.size());
-  std::ranges::transform(bones, std::back_inserter(inv_bind_matrices), &MeshBone::inverse_bind_mtx);
-
-  render_mesh.Init(*device_, frame.GetDeferredReleaseQueue(), RenderMeshDesc{
-    .vertex_count = mesh_data->positions.size(),
-    .meshlet_count = mesh_data->meshlets.size(),
-    .vtx_idx_byte_count = mesh_data->vertex_indices.size(),
-    .prim_idx_count = mesh_data->triangle_indices.size(),
-    .cull_data_count = mesh_data->cull_data.size(),
-    .submeshes = render_submeshes,
-    .inverse_bind_matrices = inv_bind_matrices,
-    .allocate_skinning_buffers = !mesh_data->bone_weights.empty(),
-    .idx32 = mesh.Has32BitVertexIndices()
-  });
-
-  auto const to_vec4 = [](std::span<Vector3 const> const vectors, float const component4,
-                          std::vector<Vector4>& out) -> std::vector<Vector4>& {
-    out.reserve(vectors.size());
-    out.clear();
-
-    std::ranges::transform(vectors, std::back_inserter(out), [component4](Vector3 const vec3) {
-      return Vector4{vec3, component4};
-    });
-
-    return out;
-  };
-
-  auto vec4_buf = std::vector<Vector4>{};
-
-  frame.GetUploadArena().UploadBuffer(cmd, render_mesh.GetPositionBuffer(), 0,
-    as_bytes(std::span{(to_vec4(mesh_data->positions, 1, vec4_buf))}));
-  cmd.Seal(*render_mesh.GetPositionBuffer()->GetBuffer());
-
-  frame.GetUploadArena().UploadBuffer(cmd, render_mesh.GetNormalBuffer(), 0,
-    as_bytes(std::span{(to_vec4(mesh_data->normals, 0, vec4_buf))}));
-  cmd.Seal(*render_mesh.GetNormalBuffer()->GetBuffer());
-
-  frame.GetUploadArena().UploadBuffer(cmd, render_mesh.GetTangentBuffer(), 0,
-    as_bytes(std::span{(to_vec4(mesh_data->tangents, 0, vec4_buf))}));
-  cmd.Seal(*render_mesh.GetTangentBuffer()->GetBuffer());
-
-  frame.GetUploadArena().UploadBuffer(cmd, render_mesh.GetUvBuffer(), 0, as_bytes(std::span{mesh_data->uvs}));
-  cmd.Seal(*render_mesh.GetUvBuffer()->GetBuffer());
-
-  if (!mesh_data->bone_weights.empty()) {
-    frame.GetUploadArena().UploadBuffer(cmd, render_mesh.GetBoneWeightBuffer(), 0,
-      as_bytes(std::span{mesh_data->bone_weights}));
-    cmd.Seal(*render_mesh.GetBoneWeightBuffer()->GetBuffer());
-  }
-
-  if (!mesh_data->bone_indices.empty()) {
-    frame.GetUploadArena().UploadBuffer(cmd, render_mesh.GetBoneIndexBuffer(), 0,
-      as_bytes(std::span{mesh_data->bone_indices}));
-    cmd.Seal(*render_mesh.GetBoneIndexBuffer()->GetBuffer());
-  }
-
-  frame.GetUploadArena().UploadBuffer(cmd, render_mesh.GetMeshletBuffer(), 0, as_bytes(std::span{mesh_data->meshlets}));
-  cmd.Seal(*render_mesh.GetMeshletBuffer()->GetBuffer());
-
-  frame.GetUploadArena().UploadBuffer(cmd, render_mesh.GetVertexIndexBuffer(), 0,
-    as_bytes(std::span{mesh_data->vertex_indices}));
-  cmd.Seal(*render_mesh.GetVertexIndexBuffer()->GetBuffer());
-
-  frame.GetUploadArena().UploadBuffer(cmd, render_mesh.GetPrimitiveIndexBuffer(), 0,
-    as_bytes(std::span{mesh_data->triangle_indices}));
-  cmd.Seal(*render_mesh.GetPrimitiveIndexBuffer()->GetBuffer());
-
-  frame.GetUploadArena().UploadBuffer(cmd, render_mesh.GetCullDataBuffer(), 0,
-    as_bytes(std::span{mesh_data->cull_data}));
-  cmd.Seal(*render_mesh.GetCullDataBuffer()->GetBuffer());
-
-  render_mesh.SetRevision(mesh.GetRevision());
-
-  if (mesh.GetCpuDataPolicy() == CpuResidencyPolicy::kReleaseAfterUpload) {
-    sorcery::detail::ClearMeshCpuData(mesh);
-  }
-}
-
-
-auto SceneRenderer::ResetStaticInstance(StaticMeshComponent const& comp, StaticRenderMeshInstance& inst) -> void {
-  auto const mesh = comp.GetMesh();
-  assert(mesh);
-
-  auto& state = inst.GetState();
-  state.src_mesh_id = mesh->GetId();
-  state.src_mesh_rev = mesh->GetRevision();
-  // Treat mesh as changed, reset history
-  state.prev_frame_transform = comp.GetEntity()->GetTransform().GetLocalToWorldMatrix();
-}
-
-
-auto SceneRenderer::ResetSkinnedInstance(
-  SkinnedMeshComponent const& comp,
-  SkinnedRenderMeshInstance& inst,
-  DeferredReleaseQueue& release_queue
-) const -> void {
-  auto const mesh = comp.GetMesh();
-  assert(mesh);
-
-  if (mesh->GetVertexCount() > inst.GetVertexCapacity() || mesh->GetBones().size() > inst.GetBoneCapacity()) {
-    inst.Init(*device_, release_queue, mesh->GetVertexCount(), mesh->GetBones().size());
-  }
-
-  inst.InvalidateSkinningHistory();
-
-  auto& state = inst.GetState();
-  state.src_mesh_id = mesh->GetId();
-  state.src_mesh_rev = mesh->GetRevision();
-  state.prev_frame_transform = comp.GetEntity()->GetTransform().GetLocalToWorldMatrix();
 }
 
 

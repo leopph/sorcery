@@ -41,8 +41,8 @@ public:
   auto GetBoneCapacity() const -> std::uint64_t;
 
   [[nodiscard]]
-  auto GetLastSkinningFrame() const -> std::optional<std::uint64_t>;
-  auto SetLastSkinningFrame(std::uint64_t frame) -> void;
+  auto GetLastSkinnedFrameNumber(std::uint32_t frame_idx) const -> std::optional<std::uint64_t>;
+  auto SetLastSkinnedFrameNumber(std::uint32_t frame_idx, std::uint64_t frame_number) -> void;
   auto InvalidateSkinningHistory() -> void;
 
   [[nodiscard]]
@@ -58,9 +58,10 @@ private:
   std::array<wand::SharedDeviceHandle<wand::BufferView>, kFramesInFlight> skinned_tan_buf_;
   std::array<wand::SharedDeviceHandle<wand::BufferView>, kFramesInFlight> bone_mtx_buf_;
 
+  std::array<std::optional<std::uint64_t>, kFramesInFlight> last_skinned_frame_{};
+
   std::uint64_t vtx_capacity_{};
   std::uint64_t bone_capacity_{};
-  std::optional<std::uint64_t> last_skinning_frame_{};
   std::vector<std::optional<Matrix4>> bone_transforms_;
 };
 }

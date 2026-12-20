@@ -153,18 +153,27 @@ auto SkinnedRenderMeshInstance::GetBoneCapacity() const -> std::uint64_t {
 }
 
 
-auto SkinnedRenderMeshInstance::GetLastSkinningFrame() const -> std::optional<std::uint64_t> {
-  return last_skinning_frame_;
+auto SkinnedRenderMeshInstance::GetLastSkinnedFrameNumber(
+  std::uint32_t const frame_idx
+) const -> std::optional<std::uint64_t> {
+  assert(frame_idx < kFramesInFlight);
+  return last_skinned_frame_[frame_idx];
 }
 
 
-auto SkinnedRenderMeshInstance::SetLastSkinningFrame(std::uint64_t const frame) -> void {
-  last_skinning_frame_ = frame;
+auto SkinnedRenderMeshInstance::SetLastSkinnedFrameNumber(
+  std::uint32_t const frame_idx,
+  std::uint64_t const frame_number
+) -> void {
+  assert(frame_idx < kFramesInFlight);
+  last_skinned_frame_[frame_idx] = frame_number;
 }
 
 
 auto SkinnedRenderMeshInstance::InvalidateSkinningHistory() -> void {
-  last_skinning_frame_.reset();
+  for (auto& frame_number : last_skinned_frame_) {
+    frame_number.reset();
+  }
 }
 
 
