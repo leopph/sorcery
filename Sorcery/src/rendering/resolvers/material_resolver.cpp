@@ -2,8 +2,8 @@
 
 #include <cassert>
 
-#include "render_resource_registry.hpp"
-#include "shaders/shader_interop.h"
+#include "rendering/render_resource_registry.hpp"
+#include "rendering/shaders/shader_interop.h"
 #include "sorcery/assets/Material.hpp"
 #include "sorcery/host/rendering/texture_resolver.hpp"
 #include "sorcery/host/rendering/upload_arena.hpp"

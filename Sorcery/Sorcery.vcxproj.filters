@@ -216,7 +216,7 @@
     <ClCompile Include="src\rendering\render_texture.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="src\rendering\texture_resolver.cpp">
+    <ClCompile Include="src\rendering\resolvers\texture_resolver.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\mesh_generation.cpp">
@@ -228,7 +228,7 @@
     <ClCompile Include="src\rendering\render_world.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="src\rendering\ssao_pass.cpp">
+    <ClCompile Include="src\rendering\passes\ssao_pass.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\game_module.cpp">
@@ -273,19 +273,19 @@
     <ClCompile Include="src\rendering\deferred_release_queue.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="src\rendering\mesh_resolver.cpp">
+    <ClCompile Include="src\rendering\resolvers\mesh_resolver.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="src\rendering\skinning_extractor.cpp">
+    <ClCompile Include="src\rendering\extractors\skinning_extractor.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="src\rendering\instance_resolver.cpp">
+    <ClCompile Include="src\rendering\resolvers\instance_resolver.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="src\rendering\mesh_extractor.cpp">
+    <ClCompile Include="src\rendering\extractors\mesh_extractor.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="src\rendering\material_resolver.cpp">
+    <ClCompile Include="src\rendering\resolvers\material_resolver.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
@@ -557,7 +557,7 @@
     <ClInclude Include="include\sorcery\host\rendering\render_world.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="src\rendering\ssao_pass.hpp">
+    <ClInclude Include="src\rendering\passes\ssao_pass.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\rendering\view_context.hpp">
@@ -620,22 +620,22 @@
     <ClInclude Include="include\sorcery\host\rendering\deferred_release_queue.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="src\rendering\skinning_extractor.hpp">
+    <ClInclude Include="src\rendering\extractors\skinning_extractor.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="src\rendering\mesh_resolver.hpp">
+    <ClInclude Include="src\rendering\resolvers\mesh_resolver.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\rendering\scene_snapshot.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="src\rendering\instance_resolver.hpp">
+    <ClInclude Include="src\rendering\resolvers\instance_resolver.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="src\rendering\mesh_extractor.hpp">
+    <ClInclude Include="src\rendering\extractors\mesh_extractor.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="src\rendering\material_resolver.hpp">
+    <ClInclude Include="src\rendering\resolvers\material_resolver.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

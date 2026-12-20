@@ -9,17 +9,17 @@
 
 #include <wand/wand.hpp>
 
-#include "mesh_extractor.hpp"
-#include "skinning_extractor.hpp"
 #include "rendering/constant_buffer.hpp"
 #include "rendering/scene_snapshot.hpp"
 #include "rendering/ShadowCascadeBoundary.hpp"
 #include "rendering/shadow_atlas.hpp"
 #include "rendering/shadow_map_array.hpp"
 #include "rendering/ssao_params.hpp"
-#include "rendering/ssao_pass.hpp"
 #include "rendering/structured_buffer.hpp"
 #include "rendering/temporary_render_target_pool.hpp"
+#include "rendering/extractors/mesh_extractor.hpp"
+#include "rendering/extractors/skinning_extractor.hpp"
+#include "rendering/passes/ssao_pass.hpp"
 #include "sorcery/Bounds.hpp"
 #include "sorcery/Color.hpp"
 #include "sorcery/Math.hpp"

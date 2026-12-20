@@ -1,9 +1,9 @@
 #include "skinning_extractor.hpp"
 
-#include "rendering/instance_resolver.hpp"
-#include "rendering/mesh_resolver.hpp"
 #include "rendering/render_mesh.hpp"
 #include "rendering/skinned_render_mesh_instance.hpp"
+#include "rendering/resolvers/instance_resolver.hpp"
+#include "rendering/resolvers/mesh_resolver.hpp"
 #include "sorcery/host/rendering/render_frame.hpp"
 #include "sorcery/host/rendering/render_world.hpp"
 #include "sorcery/scene/Entity.hpp"

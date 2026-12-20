@@ -12,15 +12,14 @@
 #include <stdexcept>
 #include <type_traits>
 
-#include "animation_helpers.hpp"
 #include "random.hpp"
-#include "rendering/instance_resolver.hpp"
-#include "rendering/mesh_resolver.hpp"
 #include "rendering/projection_utils.hpp"
 #include "rendering/render_instance_registry.hpp"
 #include "rendering/render_resource_registry.hpp"
 #include "rendering/ShadowCascadeBoundary.hpp"
 #include "rendering/view_context.hpp"
+#include "rendering/resolvers/instance_resolver.hpp"
+#include "rendering/resolvers/mesh_resolver.hpp"
 #include "rendering/shaders/shader_interop.h"
 #include "rendering/shaders/shadow_filtering_modes.h"
 #include "sorcery/host/app.hpp"
