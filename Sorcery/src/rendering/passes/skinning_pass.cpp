@@ -33,19 +33,17 @@ auto SkinningPass::PrepareFrame(
 
     bone_matrices_.resize(inv_bind_matrices.size());
 
-    auto bone_matrices = std::vector<Matrix4>(inv_bind_matrices.size());
-
     for (auto i = 0uz; i < inv_bind_matrices.size(); i++) {
       if (i >= bone_transforms.size() || !bone_transforms[i]) {
-        bone_matrices[i] = Matrix4::Identity();
+        bone_matrices_[i] = Matrix4::Identity();
         continue;
       }
 
-      bone_matrices[i] = inv_bind_matrices[i] * *bone_transforms[i] * world_to_local_mtx;
+      bone_matrices_[i] = inv_bind_matrices[i] * *bone_transforms[i] * world_to_local_mtx;
     }
 
     frame.GetUploadArena().UploadBuffer(cmd, inst->GetBoneMatrixBuffer(frame.GetIndex()), 0,
-      as_bytes(std::span{bone_matrices}));
+      as_bytes(std::span{bone_matrices_}));
   }
 }
 
