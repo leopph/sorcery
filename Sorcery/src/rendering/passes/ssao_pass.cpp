@@ -5,6 +5,7 @@
 #include <random>
 #include <span>
 
+#include "rendering/pipeline_presets.hpp"
 #include "rendering/temporary_render_target_pool.hpp"
 #include "rendering/shaders/shader_interop.h"
 #include "sorcery/rendering/render_target.hpp"
@@ -32,11 +33,6 @@ SsaoPass::SsaoPass(wand::GraphicsDevice& device, TemporaryRenderTargetPool& rt_p
   }, wand::CpuAccess::kNone, nullptr);
   noise_tex_->SetDebugName(L"SSAO Noise");
 
-
-  CD3DX12_DEPTH_STENCIL_DESC1 const depth_stencil_disabled{
-    FALSE, D3D12_DEPTH_WRITE_MASK_ZERO, D3D12_COMPARISON_FUNC_NONE, FALSE, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, FALSE
-  };
-
   CD3DX12_RT_FORMAT_ARRAY const format_arr{
     D3D12_RT_FORMAT_ARRAY{.RTFormats = {kBufferFormat}, .NumRenderTargets = 1}
   };
@@ -44,7 +40,7 @@ SsaoPass::SsaoPass(wand::GraphicsDevice& device, TemporaryRenderTargetPool& rt_p
   wand::PipelineDesc const ssao_pso_desc{
     .vs = CD3DX12_SHADER_BYTECODE{&g_ssao_vs_bytes, ARRAYSIZE(g_ssao_vs_bytes)},
     .ps = CD3DX12_SHADER_BYTECODE{&g_ssao_main_ps_bytes, ARRAYSIZE(g_ssao_main_ps_bytes)},
-    .depth_stencil_state = depth_stencil_disabled, .rt_formats = format_arr,
+    .depth_stencil_state = kDepthStencilDisabled, .rt_formats = format_arr,
   };
 
   ssao_pso_ = device_->CreatePipelineState(ssao_pso_desc, sizeof(SsaoDrawParams) / 4);
@@ -52,7 +48,7 @@ SsaoPass::SsaoPass(wand::GraphicsDevice& device, TemporaryRenderTargetPool& rt_p
   wand::PipelineDesc const ssao_blur_pso_desc{
     .vs = CD3DX12_SHADER_BYTECODE{&g_ssao_vs_bytes, ARRAYSIZE(g_ssao_vs_bytes)},
     .ps = CD3DX12_SHADER_BYTECODE{&g_ssao_blur_ps_bytes, ARRAYSIZE(g_ssao_blur_ps_bytes)},
-    .depth_stencil_state = depth_stencil_disabled, .rt_formats = format_arr
+    .depth_stencil_state = kDepthStencilDisabled, .rt_formats = format_arr
   };
 
   blur_pso_ = device_->CreatePipelineState(ssao_blur_pso_desc, sizeof(SsaoBlurDrawParams) / 4);

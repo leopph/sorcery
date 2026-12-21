@@ -13,6 +13,7 @@
 #include <type_traits>
 
 #include "random.hpp"
+#include "rendering/pipeline_presets.hpp"
 #include "rendering/projection_utils.hpp"
 #include "rendering/render_instance_registry.hpp"
 #include "rendering/render_resource_registry.hpp"
@@ -54,9 +55,6 @@
 #include "rendering/shaders/generated/Debug/post_process_vs.h"
 #include "rendering/shaders/generated/Debug/skybox_ms.h"
 #include "rendering/shaders/generated/Debug/skybox_ps.h"
-#include "rendering/shaders/generated/Debug/ssr_compose_ps.h"
-#include "rendering/shaders/generated/Debug/ssr_ps.h"
-#include "rendering/shaders/generated/Debug/ssr_vs.h"
 #include "rendering/shaders/generated/Debug/taa_resolve_ps.h"
 #include "rendering/shaders/generated/Debug/taa_resolve_vs.h"
 #else
@@ -81,9 +79,7 @@
 #include "rendering/shaders/generated/Release/post_process_vs.h"
 #include "rendering/shaders/generated/Release/skybox_ms.h"
 #include "rendering/shaders/generated/Release/skybox_ps.h"
-#include "rendering/shaders/generated/Release/ssr_compose_ps.h"
-#include "rendering/shaders/generated/Release/ssr_ps.h"
-#include "rendering/shaders/generated/Release/ssr_vs.h"
+
 #include "rendering/shaders/generated/Release/taa_resolve_ps.h"
 #include "rendering/shaders/generated/Release/taa_resolve_vs.h"
 #endif
@@ -239,7 +235,8 @@ SceneRenderer::SceneRenderer(
   skinning_extractor_{instance_resolver, mesh_resolver},
   mesh_extractor_{instance_resolver, mesh_resolver, mtl_resolver},
   skinning_pass_{device},
-  ssao_pass_{*device_, *rt_pool_} {
+  ssao_pass_{*device_, *rt_pool_},
+  ssr_pass_{*device_, *rt_pool_} {
   dir_shadow_map_arr_ = std::make_unique<ShadowMapArray>(device_.Get(), kDepthFormat, 4096, MAX_CASCADE_COUNT);
   dir_shadow_map_arr_->GetTex()->SetDebugName(L"Directional Shadow Map Array");
 
@@ -572,7 +569,14 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
   auto& frame_packet = frame_packets_[frame.GetIndex()];
 
   skinning_pass_.PrepareFrame(cmd, frame, frame_packet.skinning_instances);
-  ssao_pass_.PrepareFrame(cmd, frame, frame_packet.render_settings.ssao);
+
+  if (frame_packet.render_settings.ssao_enabled) {
+    ssao_pass_.PrepareFrame(cmd, frame, frame_packet.render_settings.ssao);
+  }
+
+  if (frame_packet.render_settings.ssr_enabled) {
+    ssr_pass_.PrepareFrame(cmd, frame, frame_packet.render_settings);
+  }
 
   // Upload lights
 
@@ -1251,62 +1255,13 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // SSR pass
     if (frame_packet.render_settings.ssr_enabled) {
-      cam_cmd.SetPipelineState(*ssr_pso_);
-      cam_cmd.SetShaderResource(WAND_PARAM(SsrDrawParams, depth_tex_idx),
-        *depth_sample_rt->GetDepthStencilTex());
-      cam_cmd.SetShaderResource(WAND_PARAM(SsrDrawParams, lit_scene_tex_idx), *color_hdr_rt->GetColorTex());
-      cam_cmd.SetShaderResource(WAND_PARAM(SsrDrawParams, gbuffer1_tex_idx), *gbuffer1_rt->GetColorTex());
-      cam_cmd.SetShaderResource(WAND_PARAM(SsrDrawParams, gbuffer2_tex_idx), *gbuffer2_rt->GetColorTex());
-
-      cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, point_clamp_samp_idx), samp_point_clamp_.Get());
-      cam_cmd.SetConstantBuffer(WAND_PARAM(SsrDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
-      cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, max_roughness),
-        frame_packet.render_settings.ssr.max_roughness);
-      cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, thickness_vs),
-        frame_packet.render_settings.ssr.thickness_vs);
-      cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, stride),
-        frame_packet.render_settings.ssr.stride);
-      cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, max_trace_dist_vs),
-        frame_packet.render_settings.ssr.max_trace_dist_vs);
-      cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, ray_start_bias_vs),
-        frame_packet.render_settings.ssr.ray_start_bias_vs);
-
-      RenderTarget::Desc const ssr_rt_desc{
-        transient_rt_width, transient_rt_height, frame_packet.render_settings.color_buffer_format, std::nullopt,
-        1, L"SSR RT", false, std::array{0.0f, 0.0f, 0.0f, 1.0f}
-      };
-
-      auto const ssr_rt = rt_pool_->Acquire(ssr_rt_desc, frame);
-
-      cam_cmd.SetRenderTargets(std::span{
-        std::array{static_cast<wand::Texture const*>(ssr_rt->GetColorTex().get())}.data(), 1
-      }, depth_rt->GetDepthStencilTex().get());
-      cam_cmd.ClearRenderTarget(*ssr_rt->GetColorTex(), ssr_rt_desc.color_clear_value, {});
-
-      cam_cmd.DrawInstanced(3, 1, 0, 0);
-
-      cam_cmd.SetPipelineState(*ssr_compose_pso_);
-      cam_cmd.SetShaderResource(WAND_PARAM(SsrComposeDrawParams, ssr_tex_idx),
-        *ssr_rt->GetColorTex());
-      cam_cmd.SetShaderResource(WAND_PARAM(SsrComposeDrawParams, lit_scene_tex_idx),
-        *color_hdr_rt->GetColorTex());
-      cam_cmd.SetPipelineParameter(WAND_PARAM(SsrComposeDrawParams, point_clamp_samp_idx),
-        samp_point_clamp_.Get());
-
-      RenderTarget::Desc const ssr_compose_rt_desc{
-        transient_rt_width, transient_rt_height, frame_packet.render_settings.color_buffer_format, std::nullopt,
-        1, L"SSR Compose RT", false, std::array{0.0f, 0.0f, 0.0f, 1.0f}
-      };
-
-      auto const ssr_compose_rt = rt_pool_->Acquire(ssr_compose_rt_desc, frame);
-      cam_cmd.SetRenderTargets(std::span{
-        std::array{static_cast<wand::Texture const*>(ssr_compose_rt->GetColorTex().get())}.data(), 1
-      }, nullptr);
-      cam_cmd.ClearRenderTarget(*ssr_compose_rt->GetColorTex(), ssr_compose_rt_desc.color_clear_value, {});
-
-      cam_cmd.DrawInstanced(3, 1, 0, 0);
-
-      cam_cmd.CopyTexture(*color_hdr_rt->GetColorTex(), *ssr_compose_rt->GetColorTex());
+      ssr_pass_.Record(cam_cmd, frame, frame_packet.render_settings, view_ctx, {
+        .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
+        .depth_write_tex = depth_rt->GetDepthStencilTex().get(),
+        .color_hdr_tex = color_hdr_rt->GetColorTex().get(),
+        .gbuffer1_tex = gbuffer1_rt->GetColorTex().get(),
+        .gbuffer2_tex = gbuffer2_rt->GetColorTex().get()
+      });
     }
 
     // Skybox pass
@@ -2309,23 +2264,6 @@ auto SceneRenderer::RecreateColorTargetPipelines(DeferredReleaseQueue& release_q
     .rt_formats = color_format
   }, sizeof(SkyboxDrawParams) / 4);
 
-
-  release_queue.Release(ssr_compose_pso_);
-  ssr_compose_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
-    .vs = CD3DX12_SHADER_BYTECODE{&g_ssr_vs_bytes, ARRAYSIZE(g_ssr_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_ssr_compose_ps_bytes, ARRAYSIZE(g_ssr_compose_ps_bytes)},
-    .depth_stencil_state = kDepthStencilDisabled, .rt_formats = color_format
-  }, sizeof(SsrComposeDrawParams) / 4);
-
-
-  release_queue.Release(ssr_pso_);
-  ssr_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
-    .vs = CD3DX12_SHADER_BYTECODE{&g_ssr_vs_bytes, ARRAYSIZE(g_ssr_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_ssr_ps_bytes, ARRAYSIZE(g_ssr_ps_bytes)},
-    .depth_stencil_state = kDepthStencilReadNotEqual, .ds_format = kDepthFormat,
-    .rt_formats = color_format
-  }, sizeof(SsrDrawParams) / 4);
-
   pso_color_format_ = color_buffer_format;
 }
 
@@ -2517,24 +2455,4 @@ auto SceneRenderer::DrawSubmesh(UINT const submesh_meshlet_count, UINT const sub
     cmd.DispatchMesh(this_dispatch_thread_group_count, 1, 1);
   }
 }
-
-
-CD3DX12_DEPTH_STENCIL_DESC1 const SceneRenderer::kDepthStencilWrite{
-  TRUE, D3D12_DEPTH_WRITE_MASK_ALL,
-#ifdef REVERSE_Z
-  D3D12_COMPARISON_FUNC_GREATER_EQUAL,
-#else
-  D3D12_COMPARISON_FUNC_LESS_EQUAL,
-#endif
-  FALSE, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, FALSE
-};
-
-CD3DX12_DEPTH_STENCIL_DESC1 const SceneRenderer::kDepthStencilReadNotEqual{
-  TRUE, D3D12_DEPTH_WRITE_MASK_ZERO, D3D12_COMPARISON_FUNC_NOT_EQUAL, FALSE, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-  FALSE
-};
-
-CD3DX12_DEPTH_STENCIL_DESC1 const SceneRenderer::kDepthStencilDisabled{
-  FALSE, D3D12_DEPTH_WRITE_MASK_ZERO, D3D12_COMPARISON_FUNC_NONE, FALSE, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, FALSE
-};
 }

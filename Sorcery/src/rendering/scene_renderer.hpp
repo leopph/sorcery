@@ -9,7 +9,9 @@
 
 #include <wand/wand.hpp>
 
+#include "passes/ssr_pass.hpp"
 #include "rendering/constant_buffer.hpp"
+#include "rendering/render_formats.hpp"
 #include "rendering/render_settings.hpp"
 #include "rendering/scene_snapshot.hpp"
 #include "rendering/ShadowCascadeBoundary.hpp"
@@ -446,20 +448,6 @@ private:
     wand::CommandList& cmd
   ) -> void;
 
-  static auto constexpr kStandardColorBufferFormat{DXGI_FORMAT_R11G11B10_FLOAT};
-  static auto constexpr kPreciseColorBufferFormat{DXGI_FORMAT_R16G16B16A16_FLOAT};
-  static auto constexpr kDepthFormat{DXGI_FORMAT_D32_FLOAT};
-  static auto constexpr kSdrTargetFormat{DXGI_FORMAT_R8G8B8A8_UNORM};
-  static auto constexpr kNormalBufferFormat{DXGI_FORMAT_R8G8B8A8_SNORM};
-  static auto constexpr kGbuffer0Format{DXGI_FORMAT_R8G8B8A8_UNORM};
-  static auto constexpr kGbuffer1Format{DXGI_FORMAT_R16G16_FLOAT};
-  static auto constexpr kGbuffer2Format{DXGI_FORMAT_R8G8_UNORM};
-  static auto constexpr kGbuffer3Format{DXGI_FORMAT_R11G11B10_FLOAT};
-  static auto constexpr kVelocityFormat{DXGI_FORMAT_R16G16_FLOAT};
-  static auto constexpr kIrradianceMapFormat{DXGI_FORMAT_R16G16B16A16_FLOAT};
-  static auto constexpr kPrefilteredEnvMapFormat{DXGI_FORMAT_R16G16B16A16_FLOAT};
-  static auto constexpr kBrdfIntegrationMapFormat{DXGI_FORMAT_R16G16_FLOAT};
-  static auto constexpr kTaaHistoryFormat{DXGI_FORMAT_R16G16B16A16_FLOAT};
   static constexpr unsigned kTaaSubpixelSampleCount{8};
   static constexpr UINT kIrradianceMapSize{64};
   static constexpr UINT kPrefilteredEnvMapSize{1024};
@@ -469,9 +457,6 @@ private:
   static_assert(kEnvironmentLightingMaxUnusedFrames >= kFramesInFlight && "Environment lighting lifetime too short!");
   static constexpr std::uint64_t kViewHistoryMaxUnusedFrames{10};
   static_assert(kViewHistoryMaxUnusedFrames >= kFramesInFlight && "View history lifetime too short!");
-  static CD3DX12_DEPTH_STENCIL_DESC1 const kDepthStencilWrite;
-  static CD3DX12_DEPTH_STENCIL_DESC1 const kDepthStencilReadNotEqual;
-  static CD3DX12_DEPTH_STENCIL_DESC1 const kDepthStencilDisabled;
 
   ObserverPtr<wand::GraphicsDevice> device_;
   ObserverPtr<TemporaryRenderTargetPool> rt_pool_;
@@ -507,9 +492,6 @@ private:
   wand::SharedDeviceHandle<wand::PipelineState> deferred_lighting_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> post_process_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> skybox_pso_;
-
-  wand::SharedDeviceHandle<wand::PipelineState> ssr_compose_pso_;
-  wand::SharedDeviceHandle<wand::PipelineState> ssr_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> taa_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> irradiance_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> envmap_prefilter_pso_;
@@ -536,6 +518,7 @@ private:
 
   SkinningPass skinning_pass_;
   SsaoPass ssao_pass_;
+  SsrPass ssr_pass_;
 
   UINT next_per_instance_cb_idx_{0};
   UINT next_per_view_cb_idx_{0};

@@ -1,0 +1,48 @@
+#pragma once
+
+#include "wand/wand.hpp"
+
+#include "rendering/render_settings.hpp"
+#include "rendering/view_context.hpp"
+
+
+namespace sorcery::rendering {
+class RenderFrame;
+class TemporaryRenderTargetPool;
+
+
+class SsrPass {
+public:
+  struct Input {
+    wand::Texture* depth_sample_tex;
+    wand::Texture* depth_write_tex;
+    wand::Texture* color_hdr_tex;
+    wand::Texture* gbuffer1_tex;
+    wand::Texture* gbuffer2_tex;
+  };
+
+
+  SsrPass(wand::GraphicsDevice& device, TemporaryRenderTargetPool& rt_pool);
+
+  auto PrepareFrame(
+    wand::CommandList& cmd,
+    RenderFrame& frame,
+    RenderSettings const& settings
+  ) -> void;
+
+  auto Record(
+    wand::CommandList& cmd,
+    RenderFrame const& frame,
+    RenderSettings const& settings,
+    ViewContext const& view_ctx,
+    Input const& input
+  ) const -> void;
+
+private:
+  wand::GraphicsDevice* device_;
+  TemporaryRenderTargetPool* rt_pool_;
+  wand::SharedDeviceHandle<wand::PipelineState> ssr_compose_pso_;
+  wand::SharedDeviceHandle<wand::PipelineState> ssr_pso_;
+  DXGI_FORMAT pso_color_format_{DXGI_FORMAT_UNKNOWN};
+};
+}
