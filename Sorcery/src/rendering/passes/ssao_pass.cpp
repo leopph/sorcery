@@ -1,11 +1,9 @@
 #include "ssao_pass.hpp"
 
 #include <array>
-#include <bit>
 #include <cmath>
 #include <random>
 #include <span>
-#include <stdexcept>
 
 #include "rendering/temporary_render_target_pool.hpp"
 #include "rendering/shaders/shader_interop.h"
@@ -61,15 +59,20 @@ SsaoPass::SsaoPass(wand::GraphicsDevice& device, TemporaryRenderTargetPool& rt_p
 }
 
 
-auto SsaoPass::ExtractFrame(FrameData& data, SsaoParams const& params) -> void {
-  if (params.sample_count < 1) {
-    throw std::runtime_error{"Invalid SSAO sample count."};
-  }
-
-  auto const samples_changed = current_sample_count_ != params.sample_count;
-
-  if (samples_changed) {
+auto SsaoPass::PrepareFrame(
+  wand::CommandList& cmd,
+  RenderFrame& frame,
+  SsaoParams const& params
+) -> void {
+  // If the sample count changed, we need to recreate the sample buffer.
+  if (current_sample_count_ != params.sample_count) {
     if (!samples_buf_ || samples_buf_->GetRegion().size < params.sample_count * sizeof(Vector4)) {
+      // Defer the release of the old buffer
+      if (samples_buf_) {
+        frame.GetDeferredReleaseQueue().Release(samples_buf_);
+      }
+
+      // Create new buffer
       samples_buf_ = wand::CreateBufferWithView(*device_, wand::BufferDesc{
         .size = params.sample_count * sizeof(Vector4),
         .usage = wand::BufferUsage::kShaderResource | wand::BufferUsage::kCopyDestination
@@ -83,28 +86,15 @@ auto SsaoPass::ExtractFrame(FrameData& data, SsaoParams const& params) -> void {
       }, wand::CpuAccess::kNone);
     }
 
+    // Generate the samples and upload them to the sample buffer
+    auto const samples = GenerateSamples(params.sample_count);
+    frame.GetUploadArena().UploadBuffer(cmd, samples_buf_, 0, as_bytes(std::span{samples}));
+
     current_sample_count_ = params.sample_count;
   }
 
-  data.gen_samples_count = samples_changed ? std::make_optional(params.sample_count) : std::nullopt;
-  data.samples_buf = samples_buf_;
-  data.params = params;
-  data.upload_noise = !noise_uploaded_;
-  noise_uploaded_ = true;
-}
-
-
-auto SsaoPass::PrepareFrame(
-  wand::CommandList& cmd,
-  RenderFrame& frame,
-  FrameData const& data
-) const -> void {
-  if (data.gen_samples_count) {
-    auto const samples = GenerateSamples(*data.gen_samples_count);
-    frame.GetUploadArena().UploadBuffer(cmd, data.samples_buf, 0, as_bytes(std::span{samples}));
-  }
-
-  if (data.upload_noise) {
+  // The first time we need the noise texture, we upload it
+  if (!noise_uploaded_) {
     std::vector<Vector4> ssao_noise;
     std::uniform_real_distribution dist{0.0f, 1.0f};
     std::default_random_engine gen; // NOLINT(cert-msc51-cpp)
@@ -122,6 +112,7 @@ auto SsaoPass::PrepareFrame(
     });
 
     cmd.Seal(*noise_tex_);
+    noise_uploaded_ = true;
   }
 }
 
@@ -129,7 +120,7 @@ auto SsaoPass::PrepareFrame(
 auto SsaoPass::Record(
   wand::CommandList& cmd,
   RenderFrame const& frame,
-  FrameData const& data,
+  SsaoParams const& params,
   ViewContext const& view_ctx,
   Input const& input
 ) const -> Output {
@@ -152,13 +143,13 @@ auto SsaoPass::Record(
   cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, noise_tex_idx), *noise_tex_);
   cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, depth_tex_idx), *input.depth_sample_tex);
   cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, gbuffer1_tex_idx), *input.gbuffer1_tex);
-  cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, samp_buf_idx), *data.samples_buf);
+  cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, samp_buf_idx), *samples_buf_);
   cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, point_clamp_samp_idx), view_ctx.samp_point_clamp);
   cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, point_wrap_samp_idx), view_ctx.samp_point_wrap);
-  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, radius), data.params.radius);
-  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, bias), data.params.bias);
-  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, power), data.params.power);
-  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, sample_count), data.params.sample_count);
+  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, radius), params.radius);
+  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, bias), params.bias);
+  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, power), params.power);
+  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, sample_count), params.sample_count);
   cmd.SetConstantBuffer(WAND_PARAM(SsaoDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
   cmd.SetConstantBuffer(WAND_PARAM(SsaoDrawParams, per_frame_cb_idx), *view_ctx.per_frame_cb);
   cmd.SetRenderTargets(std::span{

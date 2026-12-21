@@ -10,6 +10,7 @@
 #include <wand/wand.hpp>
 
 #include "rendering/constant_buffer.hpp"
+#include "rendering/render_settings.hpp"
 #include "rendering/scene_snapshot.hpp"
 #include "rendering/ShadowCascadeBoundary.hpp"
 #include "rendering/shadow_atlas.hpp"
@@ -40,33 +41,6 @@ class InstanceResolver;
 class RenderFrame;
 class RenderWorld;
 struct RenderSubmesh;
-
-
-enum class ShadowFilteringMode : std::uint8_t {
-  kNone,
-  kHardwarePcf,
-  kPcf3X3,
-  kPcfTent3X3,
-  kPcfTent5X5
-};
-
-
-struct ShadowParams {
-  std::array<float, MAX_CASCADE_COUNT - 1> normalized_cascade_splits;
-  unsigned cascade_count;
-  bool visualize_cascades;
-  float distance;
-  ShadowFilteringMode filtering_mode;
-};
-
-
-struct SsrParams {
-  float max_roughness;
-  float thickness_vs;
-  float stride;
-  float max_trace_dist_vs;
-  float ray_start_bias_vs;
-};
 
 
 class SceneRenderer {
@@ -193,15 +167,9 @@ private:
 
     RenderMesh const* cube_mesh;
 
-    SsrParams ssr_params;
-    ShadowParams shadow_params;
-    float inv_gamma;
-    bool ssao_enabled;
-    bool ssr_enabled;
-    DXGI_FORMAT color_buffer_format;
-    std::array<float, 4> background_color;
+    RenderSettings render_settings;
 
-    SsaoPass::FrameData ssao_data;
+    std::array<float, 4> background_color;
 
     wand::SharedDeviceHandle<wand::Texture> skybox_cubemap;
     wand::SharedDeviceHandle<wand::Texture> irradiance_map;
@@ -578,18 +546,23 @@ private:
   std::vector<Vector4> gizmo_colors_;
   std::vector<ShaderLineGizmoVertexData> line_gizmo_vertex_data_;
 
-  SsaoParams ssao_params_{.radius = 0.1f, .bias = 0.025f, .power = 6.0f, .sample_count = 12};
-  SsrParams ssr_params_{
-    .max_roughness = 0.3f, .thickness_vs = 0.35f, .stride = 1, .max_trace_dist_vs = 1000, .ray_start_bias_vs = 0.1f
+  RenderSettings render_settings_{
+    .shadow = {
+      .normalized_cascade_splits = {0.1f, 0.3f, 0.6f}, .cascade_count = 4, .visualize_cascades = false, .distance = 100,
+      .filtering_mode = ShadowFilteringMode::kPcfTent5X5
+    },
+    .ssao = {
+      .radius = 0.1f, .bias = 0.025f, .power = 6.0f, .sample_count = 12
+    },
+    .ssr = {
+      .max_roughness = 0.3f, .thickness_vs = 0.35f, .stride = 1, .max_trace_dist_vs = 1000, .ray_start_bias_vs = 0.1f
+    },
+    .inv_gamma = 1.f / 2.2f,
+    .ssao_enabled = true,
+    .ssr_enabled = false,
+    .color_buffer_format = kStandardColorBufferFormat
   };
-  ShadowParams shadow_params_{{0.1f, 0.3f, 0.6f}, 4, false, 100, ShadowFilteringMode::kPcfTent5X5};
 
-  float inv_gamma_{1.f / 2.2f};
-
-  bool ssao_enabled_{true};
-  bool ssr_enabled_{false};
-
-  DXGI_FORMAT color_buffer_format_{kStandardColorBufferFormat};
   DXGI_FORMAT pso_color_format_{DXGI_FORMAT_UNKNOWN};
 
   std::unordered_map<ViewHistoryKey, ViewHistory> view_histories_;

@@ -20,14 +20,6 @@ class DeferredReleaseQueue;
 
 class SsaoPass {
 public:
-  struct FrameData {
-    wand::SharedDeviceHandle<wand::BufferView> samples_buf;
-    SsaoParams params;
-    std::optional<std::uint32_t> gen_samples_count;
-    bool upload_noise;
-  };
-
-
   struct Input {
     ObserverPtr<wand::Texture> depth_sample_tex;
     ObserverPtr<wand::Texture> gbuffer1_tex;
@@ -41,23 +33,17 @@ public:
 
   SsaoPass(wand::GraphicsDevice& device, TemporaryRenderTargetPool& rt_pool);
 
-
-  auto ExtractFrame(
-    FrameData& data,
-    SsaoParams const& params
-  ) -> void;
-
   auto PrepareFrame(
     wand::CommandList& cmd,
     RenderFrame& frame,
-    FrameData const& data
-  ) const -> void;
+    SsaoParams const& params
+  ) -> void;
 
   [[nodiscard]]
   auto Record(
     wand::CommandList& cmd,
     RenderFrame const& frame,
-    FrameData const& data,
+    SsaoParams const& params,
     ViewContext const& view_ctx,
     Input const& input
   ) const -> Output;
@@ -79,6 +65,6 @@ private:
 
   bool noise_uploaded_{false};
 
-  static DXGI_FORMAT constexpr kBufferFormat{DXGI_FORMAT_R8_UNORM};
+  static auto constexpr kBufferFormat{DXGI_FORMAT_R8_UNORM};
 };
 }

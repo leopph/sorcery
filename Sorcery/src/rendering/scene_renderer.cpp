@@ -513,15 +513,7 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
 
   // Copy settings
 
-  packet.ssr_params = ssr_params_;
-  packet.shadow_params = shadow_params_;
-
-  packet.inv_gamma = inv_gamma_;
-
-  packet.ssao_enabled = ssao_enabled_;
-  packet.ssr_enabled = ssr_enabled_;
-
-  packet.color_buffer_format = color_buffer_format_;
+  packet.render_settings = render_settings_;
 
   packet.background_color = {0, 0, 0, 1};
   packet.skybox_cubemap = nullptr;
@@ -568,10 +560,6 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
 
   ReleaseUnusedEnvironmentLighting(frame);
 
-  // Passes
-
-  ssao_pass_.ExtractFrame(packet.ssao_data, ssao_params_);
-
   cmd.End();
   frame.EnqueueCommandList(cmd);
 }
@@ -584,7 +572,7 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
   auto& frame_packet = frame_packets_[frame.GetIndex()];
 
   skinning_pass_.PrepareFrame(cmd, frame, frame_packet.skinning_instances);
-  ssao_pass_.PrepareFrame(cmd, frame, frame_packet.ssao_data);
+  ssao_pass_.PrepareFrame(cmd, frame, frame_packet.render_settings.ssao);
 
   // Upload lights
 
@@ -725,14 +713,15 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
     prepared_data_.views.emplace_back(cam_view_mtx, cam_proj_mtx, cam_view_proj_mtx, cam_frust_ws, cam_viewport,
       cam_scissor, cam_data.near_plane, cam_data.far_plane);
 
-    auto const cascades = CalculateCameraShadowCascadeBoundaries(cam_data, frame_packet.shadow_params);
+    auto const cascades = CalculateCameraShadowCascadeBoundaries(cam_data, frame_packet.render_settings.shadow);
     auto const dir_shadows = PrepareDirectionalShadows(frame_packet, cam_culled_light_indices, cam_data, cascades,
-      viewport_aspect, frame_packet.shadow_params.cascade_count, dir_shadow_map_arr_->GetTexSize(),
+      viewport_aspect, frame_packet.render_settings.shadow.cascade_count, dir_shadow_map_arr_->GetTexSize(),
       prepared_data_.views);
 
     auto const first_pos_shadow = static_cast<std::uint32_t>(prepared_data_.pos_shadows.size());
     auto const pos_shadow_count = PreparePositionalShadows(frame_packet.light_data, cam_culled_light_indices, cam_data,
-      prepared_data_.views[primary_view_idx], frame_packet.shadow_params.distance, pos_shadow_atlas_->GetSize(),
+      prepared_data_.views[primary_view_idx], frame_packet.render_settings.shadow.distance,
+      pos_shadow_atlas_->GetSize(),
       prepared_data_.views, prepared_data_.pos_shadows);
 
     auto const first_visible_light = static_cast<std::uint32_t>(shader_visible_lights_.size());
@@ -844,8 +833,8 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
     gpu_init_upload_work_recorded_ = true;
   }
 
-  if (frame_packet.color_buffer_format != pso_color_format_) {
-    RecreateColorTargetPipelines(frame.GetDeferredReleaseQueue(), frame_packet.color_buffer_format);
+  if (frame_packet.render_settings.color_buffer_format != pso_color_format_) {
+    RecreateColorTargetPipelines(frame.GetDeferredReleaseQueue(), frame_packet.render_settings.color_buffer_format);
   }
 
   cmd.End();
@@ -982,7 +971,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
   auto& per_frame_cb{per_frame_cbs_[frame_idx]};
   SetPerFrameConstants(per_frame_cb, frame_packet.ambient_light, frame_packet.skybox_intensity,
-    frame_packet.shadow_params, frame_packet.env_rotation);
+    frame_packet.render_settings.shadow, frame_packet.env_rotation);
 
   for (auto const& [cam_idx, prepared_cam] : std::views::enumerate(prepared_data_.cam_data)) {
     auto const& extracted_cam = frame_packet.cam_data[prepared_cam.extracted_data_idx];
@@ -1045,7 +1034,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     };
 
     RenderTarget::Desc const color_hdr_rt_desc{
-      transient_rt_width, transient_rt_height, frame_packet.color_buffer_format, std::nullopt,
+      transient_rt_width, transient_rt_height, frame_packet.render_settings.color_buffer_format, std::nullopt,
       1, L"Camera HDR RenderTarget", true, frame_packet.background_color
     };
 
@@ -1164,11 +1153,12 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     auto ssao_tex = MakeObserver(white_tex_.get());
 
     // SSAO pass
-    if (frame_packet.ssao_enabled) {
-      auto const ssao_output = ssao_pass_.Record(cam_cmd, frame, frame_packet.ssao_data, view_ctx, SsaoPass::Input{
-        .depth_sample_tex = MakeObserver(depth_sample_rt->GetDepthStencilTex().get()),
-        .gbuffer1_tex = MakeObserver(gbuffer1_rt->GetColorTex().get()),
-      });
+    if (frame_packet.render_settings.ssao_enabled) {
+      auto const ssao_output = ssao_pass_.Record(cam_cmd, frame, frame_packet.render_settings.ssao, view_ctx,
+        SsaoPass::Input{
+          .depth_sample_tex = MakeObserver(depth_sample_rt->GetDepthStencilTex().get()),
+          .gbuffer1_tex = MakeObserver(gbuffer1_rt->GetColorTex().get()),
+        });
 
       ssao_tex = ssao_output.ssao_tex;
     }
@@ -1260,7 +1250,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     cam_cmd.DrawInstanced(3, 1, 0, 0);
 
     // SSR pass
-    if (frame_packet.ssr_enabled) {
+    if (frame_packet.render_settings.ssr_enabled) {
       cam_cmd.SetPipelineState(*ssr_pso_);
       cam_cmd.SetShaderResource(WAND_PARAM(SsrDrawParams, depth_tex_idx),
         *depth_sample_rt->GetDepthStencilTex());
@@ -1271,18 +1261,18 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
       cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, point_clamp_samp_idx), samp_point_clamp_.Get());
       cam_cmd.SetConstantBuffer(WAND_PARAM(SsrDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
       cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, max_roughness),
-        frame_packet.ssr_params.max_roughness);
+        frame_packet.render_settings.ssr.max_roughness);
       cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, thickness_vs),
-        frame_packet.ssr_params.thickness_vs);
+        frame_packet.render_settings.ssr.thickness_vs);
       cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, stride),
-        frame_packet.ssr_params.stride);
+        frame_packet.render_settings.ssr.stride);
       cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, max_trace_dist_vs),
-        frame_packet.ssr_params.max_trace_dist_vs);
+        frame_packet.render_settings.ssr.max_trace_dist_vs);
       cam_cmd.SetPipelineParameter(WAND_PARAM(SsrDrawParams, ray_start_bias_vs),
-        frame_packet.ssr_params.ray_start_bias_vs);
+        frame_packet.render_settings.ssr.ray_start_bias_vs);
 
       RenderTarget::Desc const ssr_rt_desc{
-        transient_rt_width, transient_rt_height, frame_packet.color_buffer_format, std::nullopt,
+        transient_rt_width, transient_rt_height, frame_packet.render_settings.color_buffer_format, std::nullopt,
         1, L"SSR RT", false, std::array{0.0f, 0.0f, 0.0f, 1.0f}
       };
 
@@ -1304,7 +1294,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
         samp_point_clamp_.Get());
 
       RenderTarget::Desc const ssr_compose_rt_desc{
-        transient_rt_width, transient_rt_height, frame_packet.color_buffer_format, std::nullopt,
+        transient_rt_width, transient_rt_height, frame_packet.render_settings.color_buffer_format, std::nullopt,
         1, L"SSR Compose RT", false, std::array{0.0f, 0.0f, 0.0f, 1.0f}
       };
 
@@ -1392,7 +1382,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     cam_cmd.SetPipelineState(*post_process_pso_);
     cam_cmd.SetShaderResource(WAND_PARAM(PostProcessDrawParams, in_tex_idx), *post_process_input_tex);
     cam_cmd.SetPipelineParameter(WAND_PARAM(PostProcessDrawParams, inv_gamma),
-      frame_packet.inv_gamma);
+      frame_packet.render_settings.inv_gamma);
     cam_cmd.SetPipelineParameter(WAND_PARAM(PostProcessDrawParams, bi_clamp_samp_idx), samp_bi_clamp_.Get());
     cam_cmd.SetRenderTargets(std::span{
       std::array{static_cast<wand::Texture const*>(target_rt.GetColorTex().get())}.data(), 1
@@ -1429,131 +1419,133 @@ auto SceneRenderer::DrawLineAtNextRender(Vector3 const& from, Vector3 const& to,
 
 
 auto SceneRenderer::IsUsingPreciseColorFormat() const noexcept -> bool {
-  return color_buffer_format_ == kPreciseColorBufferFormat;
+  return render_settings_.color_buffer_format == kPreciseColorBufferFormat;
 }
 
 
 auto SceneRenderer::SetUsePreciseColorFormat(bool const precise) noexcept -> void {
-  color_buffer_format_ = precise ? kPreciseColorBufferFormat : kStandardColorBufferFormat;
+  render_settings_.color_buffer_format = precise ? kPreciseColorBufferFormat : kStandardColorBufferFormat;
 }
 
 
 auto SceneRenderer::GetShadowDistance() const noexcept -> float {
-  return shadow_params_.distance;
+  return render_settings_.shadow.distance;
 }
 
 
 auto SceneRenderer::SetShadowDistance(float const distance) noexcept -> void {
-  shadow_params_.distance = std::max(0.0f, distance);
+  render_settings_.shadow.distance = std::max(0.0f, distance);
 }
 
 
 auto SceneRenderer::GetShadowCascadeCount() const noexcept -> unsigned {
-  return shadow_params_.cascade_count;
+  return render_settings_.shadow.cascade_count;
 }
 
 
-auto SceneRenderer::SetShadowCascadeCount(unsigned cascade_count) noexcept -> void {
-  shadow_params_.cascade_count = std::clamp(cascade_count, 1u, MAX_CASCADE_COUNT);
-  auto const splitCount{shadow_params_.cascade_count - 1};
+auto SceneRenderer::SetShadowCascadeCount(unsigned const cascade_count) noexcept -> void {
+  render_settings_.shadow.cascade_count = std::clamp(cascade_count, 1u, MAX_CASCADE_COUNT);
+  auto const split_count = render_settings_.shadow.cascade_count - 1;
 
-  for (auto i = 1u; i < splitCount; i++) {
-    shadow_params_.normalized_cascade_splits[i] = std::max(shadow_params_.normalized_cascade_splits[i - 1],
-      shadow_params_.normalized_cascade_splits[i]);
+  for (auto i = 1u; i < split_count; i++) {
+    render_settings_.shadow.normalized_cascade_splits[i] = std::max(
+      render_settings_.shadow.normalized_cascade_splits[i - 1], render_settings_.shadow.normalized_cascade_splits[i]);
   }
 }
 
 
 auto SceneRenderer::GetNormalizedShadowCascadeSplits() const noexcept -> std::span<float const> {
   return {
-    std::begin(shadow_params_.normalized_cascade_splits), static_cast<std::size_t>(shadow_params_.cascade_count - 1)
+    std::begin(render_settings_.shadow.normalized_cascade_splits),
+    static_cast<std::size_t>(render_settings_.shadow.cascade_count - 1)
   };
 }
 
 
 auto SceneRenderer::SetNormalizedShadowCascadeSplit(int const idx, float const split) noexcept -> void {
-  auto const splitCount{shadow_params_.cascade_count - 1};
+  auto const split_count = render_settings_.shadow.cascade_count - 1;
 
-  if (idx < 0 || static_cast<unsigned>(idx) >= splitCount) {
+  if (idx < 0 || static_cast<unsigned>(idx) >= split_count) {
     return;
   }
 
-  auto const clampMin{idx == 0 ? 0.0f : shadow_params_.normalized_cascade_splits[idx - 1]};
-  auto const clampMax{
-    static_cast<unsigned>(idx) == splitCount - 1 ? 1.0f : shadow_params_.normalized_cascade_splits[idx + 1]
-  };
+  auto const clamp_min = idx == 0 ? 0.0f : render_settings_.shadow.normalized_cascade_splits[idx - 1];
+  auto const clamp_max = static_cast<unsigned>(idx) == split_count - 1
+                           ? 1.0f
+                           : render_settings_.shadow.normalized_cascade_splits[idx + 1];
 
-  shadow_params_.normalized_cascade_splits[idx] = std::clamp(split, clampMin, clampMax);
+  render_settings_.shadow.normalized_cascade_splits[idx] = std::clamp(split, clamp_min, clamp_max);
 }
 
 
 auto SceneRenderer::IsVisualizingShadowCascades() const noexcept -> bool {
-  return shadow_params_.visualize_cascades;
+  return render_settings_.shadow.visualize_cascades;
 }
 
 
 auto SceneRenderer::VisualizeShadowCascades(bool const visualize) noexcept -> void {
-  shadow_params_.visualize_cascades = visualize;
+  render_settings_.shadow.visualize_cascades = visualize;
 }
 
 
 auto SceneRenderer::GetShadowFilteringMode() const noexcept -> ShadowFilteringMode {
-  return shadow_params_.filtering_mode;
+  return render_settings_.shadow.filtering_mode;
 }
 
 
 auto SceneRenderer::SetShadowFilteringMode(ShadowFilteringMode const filtering_mode) noexcept -> void {
-  shadow_params_.filtering_mode = filtering_mode;
+  render_settings_.shadow.filtering_mode = filtering_mode;
 }
 
 
 auto SceneRenderer::IsSsaoEnabled() const noexcept -> bool {
-  return ssao_enabled_;
+  return render_settings_.ssao_enabled;
 }
 
 
 auto SceneRenderer::SetSsaoEnabled(bool const enabled) noexcept -> void {
-  ssao_enabled_ = enabled;
+  render_settings_.ssao_enabled = enabled;
 }
 
 
 auto SceneRenderer::GetSsaoParams() const noexcept -> SsaoParams const& {
-  return ssao_params_;
+  return render_settings_.ssao;
 }
 
 
 auto SceneRenderer::SetSsaoParams(SsaoParams const& ssao_params) noexcept -> void {
-  ssao_params_ = ssao_params;
+  render_settings_.ssao = ssao_params;
+  render_settings_.ssao.sample_count = std::max(render_settings_.ssao.sample_count, 1u);
 }
 
 
 auto SceneRenderer::IsSsrEnabled() const noexcept -> bool {
-  return ssr_enabled_;
+  return render_settings_.ssr_enabled;
 }
 
 
 auto SceneRenderer::SetSsrEnabled(bool const enabled) noexcept -> void {
-  ssr_enabled_ = enabled;
+  render_settings_.ssr_enabled = enabled;
 }
 
 
 auto SceneRenderer::GetSsrParams() const noexcept -> SsrParams const& {
-  return ssr_params_;
+  return render_settings_.ssr;
 }
 
 
 auto SceneRenderer::SetSsrParams(SsrParams const& ssr_params) -> void {
-  ssr_params_ = ssr_params;
+  render_settings_.ssr = ssr_params;
 }
 
 
 auto SceneRenderer::GetGamma() const noexcept -> f32 {
-  return 1.f / inv_gamma_;
+  return 1.f / render_settings_.inv_gamma;
 }
 
 
 auto SceneRenderer::SetGamma(f32 const gamma) noexcept -> void {
-  inv_gamma_ = 1.f / gamma;
+  render_settings_.inv_gamma = 1.f / gamma;
 }
 
 
