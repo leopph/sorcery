@@ -2,6 +2,7 @@
 
 #include "rendering/pipeline_presets.hpp"
 #include "rendering/render_formats.hpp"
+#include "rendering/render_settings.hpp"
 #include "rendering/temporary_render_target_pool.hpp"
 #include "sorcery/host/rendering/render_frame.hpp"
 

@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "rendering/render_mesh.hpp"
-#include "rendering/render_resource_registry.hpp"
+#include "rendering/registries/render_resource_registry.hpp"
 #include "sorcery/assets/Mesh.hpp"
 #include "sorcery/host/rendering/upload_arena.hpp"
 

@@ -2,7 +2,7 @@
 
 #include <cassert>
 
-#include "rendering/render_instance_registry.hpp"
+#include "rendering/registries/render_instance_registry.hpp"
 #include "sorcery/scene/Entity.hpp"
 #include "sorcery/scene/SkinnedMeshComponent.hpp"
 #include "sorcery/scene/StaticMeshComponent.hpp"

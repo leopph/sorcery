@@ -13,13 +13,12 @@
 #include <type_traits>
 
 #include "random.hpp"
+#include "render_material.hpp"
+#include "render_mesh.hpp"
 #include "rendering/pipeline_presets.hpp"
 #include "rendering/projection_utils.hpp"
-#include "rendering/render_instance_registry.hpp"
-#include "rendering/render_resource_registry.hpp"
 #include "rendering/ShadowCascadeBoundary.hpp"
 #include "rendering/view_context.hpp"
-#include "rendering/resolvers/instance_resolver.hpp"
 #include "rendering/resolvers/mesh_resolver.hpp"
 #include "rendering/shaders/shader_interop.h"
 #include "rendering/shaders/shadow_filtering_modes.h"
@@ -29,8 +28,6 @@
 #include "sorcery/host/rendering/texture_resolver.hpp"
 #include "sorcery/scene/Entity.hpp"
 #include "sorcery/scene/environment_component.hpp"
-#include "sorcery/scene/SkinnedMeshComponent.hpp"
-#include "sorcery/scene/StaticMeshComponent.hpp"
 #include "sorcery/scene/TransformComponent.hpp"
 
 #ifndef NDEBUG
@@ -55,8 +52,6 @@
 #include "rendering/shaders/generated/Debug/post_process_vs.h"
 #include "rendering/shaders/generated/Debug/skybox_ms.h"
 #include "rendering/shaders/generated/Debug/skybox_ps.h"
-#include "rendering/shaders/generated/Debug/taa_resolve_ps.h"
-#include "rendering/shaders/generated/Debug/taa_resolve_vs.h"
 #else
 #include "rendering/shaders/generated/Release//envmap_prefilter_ms.h"
 #include "rendering/shaders/generated/Release//envmap_prefilter_ps.h"
@@ -79,9 +74,6 @@
 #include "rendering/shaders/generated/Release/post_process_vs.h"
 #include "rendering/shaders/generated/Release/skybox_ms.h"
 #include "rendering/shaders/generated/Release/skybox_ps.h"
-
-#include "rendering/shaders/generated/Release/taa_resolve_ps.h"
-#include "rendering/shaders/generated/Release/taa_resolve_vs.h"
 #endif
 
 
@@ -104,24 +96,6 @@ namespace {
       .unordered_access = false,
     }, wand::CpuAccess::kNone,
     std::array{D3D12_CLEAR_VALUE{.Format = format, .Color = {0.0F, 0.0F, 0.0F, 1.0F}}}.data());
-}
-
-
-[[nodiscard]] auto MakeTaaAccumulationRtDesc(Extent2D<unsigned> const size, DXGI_FORMAT const format) {
-  return RenderTarget::Desc{
-    .width = size.width,
-    .height = size.height,
-    .color_format = format,
-    .depth_stencil_format = std::nullopt,
-    .sample_count = 1,
-    .debug_name = L"View TAA Accumulation RT",
-    .enable_unordered_access = true,
-    .color_clear_value = std::array{0.0f, 0.0f, 0.0f, 1.0f},
-    .depth_clear_value = 0.0f,
-    .stencil_clear_value = 0,
-    .dimension = wand::TextureDimension::k2D,
-    .depth_or_array_size = 1
-  };
 }
 
 
@@ -226,7 +200,8 @@ SceneRenderer::SceneRenderer(
   TextureResolver& tex_resolver,
   MeshResolver& mesh_resolver,
   MaterialResolver& mtl_resolver,
-  InstanceResolver& instance_resolver
+  InstanceResolver& instance_resolver,
+  ViewStateRegistry& view_state_registry
 ) :
   device_{&device},
   rt_pool_{&rt_pool},
@@ -234,9 +209,11 @@ SceneRenderer::SceneRenderer(
   mesh_resolver_{&mesh_resolver},
   skinning_extractor_{instance_resolver, mesh_resolver},
   mesh_extractor_{instance_resolver, mesh_resolver, mtl_resolver},
+  camera_setup_{device, view_state_registry},
   skinning_pass_{device},
   ssao_pass_{*device_, *rt_pool_},
-  ssr_pass_{*device_, *rt_pool_} {
+  ssr_pass_{*device_, *rt_pool_},
+  taa_pass_{device, rt_pool} {
   dir_shadow_map_arr_ = std::make_unique<ShadowMapArray>(device_.Get(), kDepthFormat, 4096, MAX_CASCADE_COUNT);
   dir_shadow_map_arr_->GetTex()->SetDebugName(L"Directional Shadow Map Array");
 
@@ -357,15 +334,6 @@ SceneRenderer::SceneRenderer(
     },
   }, sizeof(PostProcessDrawParams) / 4);
 
-  taa_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
-    .vs = CD3DX12_SHADER_BYTECODE{&g_taa_resolve_vs_bytes, ARRAYSIZE(g_taa_resolve_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_taa_resolve_ps_bytes, ARRAYSIZE(g_taa_resolve_ps_bytes)},
-    .depth_stencil_state = kDepthStencilDisabled,
-    .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
-      D3D12_RT_FORMAT_ARRAY{.RTFormats = {kTaaHistoryFormat}, .NumRenderTargets = 1}
-    }
-  }, sizeof(TaaResolveDrawParams) / 4);
-
 
   irradiance_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
     .ps = CD3DX12_SHADER_BYTECODE{&g_irradiance_ps_bytes, ARRAYSIZE(g_irradiance_ps_bytes)},
@@ -412,9 +380,6 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
   auto& packet = frame_packets_[frame.GetIndex()];
 
   packet.light_data.clear();
-  packet.cam_data.clear();
-  packet.render_targets.clear();
-  packet.mesh_instances.clear();
 
   // Extract lights
 
@@ -435,59 +400,9 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
   auto const cube_mesh = App::Instance().GetAssetManager().GetCubeMesh().Get();
   packet.cube_mesh = &mesh_resolver_->Resolve(*cube_mesh, frame.GetUploadArena(), frame.GetDeferredReleaseQueue(), cmd);
 
-  // Extract mesh drawing data
   mesh_extractor_.Extract(render_world, frame, cmd, packet.mesh_instances);
-
-  // Extract skinning data
   skinning_extractor_.Extract(render_world, frame, cmd, packet.skinning_instances);
-
-  // Extract view data
-
-  packet.cam_data.reserve(views.size());
-
-  for (auto const& view : views) {
-    assert(view.camera && "View camera cannot be null!");
-    assert(view.target && "View target cannot be null!");
-
-    auto const& cam = *view.camera;
-    auto const& rt_desc = view.target->GetDesc();
-    Extent2D const vp_size{
-      .width = std::max(static_cast<unsigned>(static_cast<float>(rt_desc.width) * GetWidth(view.viewport)), 1u),
-      .height = std::max(static_cast<unsigned>(static_cast<float>(rt_desc.height) * GetHeight(view.viewport)), 1u)
-    };
-
-    auto accum_tex_empty = false;
-    ObserverPtr<RenderTarget const> accum_rt;
-
-    if (view.history.IsNone()) {
-      // Views without a history key get a fresh target every frame, so TAA never blends in earlier frames.
-      accum_rt = rt_pool_->Acquire(MakeTaaAccumulationRtDesc(vp_size, kTaaHistoryFormat), frame);
-      accum_tex_empty = true;
-    } else {
-      auto& history = view_histories_[view.history];
-
-      if (!history.taa_accum_rt || history.taa_accum_rt->GetDesc().width != vp_size.width ||
-          history.taa_accum_rt->GetDesc().height != vp_size.height) {
-        if (history.taa_accum_rt) {
-          frame.GetDeferredReleaseQueue().Release(history.taa_accum_rt->GetColorTex());
-        }
-        history.taa_accum_rt = RenderTarget::New(*device_, MakeTaaAccumulationRtDesc(vp_size, kTaaHistoryFormat));
-        accum_tex_empty = true;
-      }
-
-      history.last_used_frame = frame.GetNumber();
-      accum_rt = MakeObserver(history.taa_accum_rt.get());
-    }
-
-    auto const rt_local_idx = FindOrAddRenderTargetInPacket(view.target, packet);
-
-    packet.cam_data.emplace_back(cam.GetPosition(), cam.GetRightAxis(), cam.GetUpAxis(), cam.GetForwardAxis(),
-      cam.GetNearClipPlane(), cam.GetFarClipPlane(), cam.GetType(), cam.GetVerticalPerspectiveFov(),
-      cam.GetVerticalOrthographicSize(), view.viewport, rt_local_idx, accum_rt.Get(), view.history,
-      accum_tex_empty);
-  }
-
-  ReleaseUnusedViewHistories(frame);
+  camera_extractor_.Extract(views, packet.camera_views, packet.unique_render_targets);
 
   // Add gizmo draw data
 
@@ -566,23 +481,24 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
   auto& cmd = frame.AcquireCommandList();
   cmd.Begin(nullptr);
 
-  auto& frame_packet = frame_packets_[frame.GetIndex()];
+  auto& packet = frame_packets_[frame.GetIndex()];
 
-  skinning_pass_.PrepareFrame(cmd, frame, frame_packet.skinning_instances);
+  camera_setup_.Prepare(packet.camera_views, frame, prepared_data_.cameras);
+  skinning_pass_.PrepareFrame(cmd, frame, packet.skinning_instances);
 
-  if (frame_packet.render_settings.ssao_enabled) {
-    ssao_pass_.PrepareFrame(cmd, frame, frame_packet.render_settings.ssao);
+  if (packet.render_settings.ssao_enabled) {
+    ssao_pass_.PrepareFrame(cmd, frame, packet.render_settings.ssao);
   }
 
-  if (frame_packet.render_settings.ssr_enabled) {
-    ssr_pass_.PrepareFrame(cmd, frame, frame_packet.render_settings);
+  if (packet.render_settings.ssr_enabled) {
+    ssr_pass_.PrepareFrame(cmd, frame, packet.render_settings);
   }
 
   // Upload lights
 
   shader_lights_.clear();
 
-  for (auto const& light : frame_packet.light_data) {
+  for (auto const& light : packet.light_data) {
     shader_lights_.emplace_back(light.color, light.intensity, light.direction, ToShaderLightType(light.type),
       light.position, light.range, std::cos(ToRadians(light.inner_angle / 2)),
       std::cos(ToRadians(light.outer_angle / 2)));
@@ -598,135 +514,37 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
 
   auto& camera_lighting_data_buf = camera_lighting_data_bufs_[frame.GetIndex()];
 
-  if (!frame_packet.cam_data.empty()) {
+  if (!packet.camera_views.empty()) {
     EnsureCameraLightingBufferCapacity(*device_, frame.GetDeferredReleaseQueue(), camera_lighting_data_buf,
-      frame_packet.cam_data.size());
+      packet.camera_views.size());
   }
 
-  prepared_data_.cam_data.clear();
   prepared_data_.culled_light_indices.clear();
   prepared_data_.views.clear();
   prepared_data_.pos_shadows.clear();
   shader_visible_lights_.clear();
   shader_pos_shadows_.clear();
 
-  auto const& prev_frame_packet{frame_packets_[frame.GetPreviousIndex()]};
-
-  for (auto cam_idx = 0uz; cam_idx < frame_packet.cam_data.size(); ++cam_idx) {
-    auto& cam_data = frame_packet.cam_data[cam_idx];
-    auto const prev_cam_data = [&] {
-      if (cam_data.history.IsNone()) {
-        return ObserverPtr<CameraData const>{};
-      }
-
-      auto const prev_cam_it = std::ranges::find(prev_frame_packet.cam_data, cam_data.history,
-        &CameraData::history);
-      return prev_cam_it != std::ranges::end(prev_frame_packet.cam_data)
-               ? MakeObserver(&*prev_cam_it)
-               : ObserverPtr<CameraData const>{};
-    }();
-
-    auto& target_rt{*frame_packet.render_targets[cam_data.rt_local_idx]};
-    auto const& target_rt_desc{target_rt.GetDesc()};
-
-    auto const target_rt_width{target_rt_desc.width};
-    auto const target_rt_height{target_rt_desc.height};
-
-    CD3DX12_VIEWPORT const cam_viewport{
-      cam_data.viewport.left * static_cast<FLOAT>(target_rt_width),
-      cam_data.viewport.top * static_cast<float>(target_rt_height),
-      std::max(
-        cam_data.viewport.right * static_cast<float>(target_rt_width) - cam_data.viewport.left * static_cast<
-          FLOAT>(
-          target_rt_width), 1.0f),
-      std::max(
-        cam_data.viewport.bottom * static_cast<float>(target_rt_height) - cam_data.viewport.top * static_cast<
-          float>(
-          target_rt_height), 1.0f),
-    };
-
-    CD3DX12_RECT const cam_scissor{
-      static_cast<LONG>(cam_data.viewport.left * static_cast<FLOAT>(target_rt_width)),
-      static_cast<LONG>(cam_data.viewport.top * static_cast<FLOAT>(target_rt_height)),
-      std::max(static_cast<LONG>(cam_data.viewport.right * static_cast<FLOAT>(target_rt_width)), 1l),
-      std::max(static_cast<LONG>(cam_data.viewport.bottom * static_cast<FLOAT>(target_rt_height)), 1l),
-    };
-
-    auto const cam_view_mtx = Camera::CalculateViewMatrix(cam_data.position, cam_data.right, cam_data.up,
-      cam_data.forward);
-
-    auto const prev_cam_view_mtx = prev_cam_data
-                                     ? Camera::CalculateViewMatrix(prev_cam_data->position,
-                                       prev_cam_data->right, prev_cam_data->up, prev_cam_data->forward)
-                                     : cam_view_mtx;
-
-    auto const viewport_aspect{cam_viewport.Width / cam_viewport.Height};
-
-    auto const transient_rt_width{static_cast<UINT>(cam_viewport.Width)};
-    auto const transient_rt_height{static_cast<UINT>(cam_viewport.Height)};
-
-    // Jitter is defined to be in NDC [-1, 1]
-    // We store this in the cam data so that we can use it in the next frame
-    cam_data.jitter_ndc = [this, &frame, transient_rt_width, transient_rt_height] {
-      auto const jitter_idx{frame.GetNumber() % kTaaSubpixelSampleCount};
-
-      if constexpr (true) {
-        auto const [r2_x, r2_y]{R2Sequence2d(jitter_idx)};
-        return Vector2{
-          // R2 is in [0,1]. We are creating the jitter offset in NDC space [-1, 1].
-          // In NDC space, one pixel is 2/W and 2/H in size. The valid jitter range is +- half a pixel.
-          // So this offset needs to be in [-1/W, 1/W] and [-1/H, 1/H].
-          (r2_x - 0.5f) * 2.0f / static_cast<float>(transient_rt_width),
-          (r2_y - 0.5f) * 2.0f / static_cast<float>(transient_rt_height)
-        };
-      } else {
-        auto const halton_x{HaltonSequence(jitter_idx + 1, 2)};
-        auto const halton_y{HaltonSequence(jitter_idx + 1, 3)};
-        return Vector2{
-          (2 * halton_x - 1) / static_cast<float>(transient_rt_width),
-          (2 * halton_y - 1) / static_cast<float>(transient_rt_height)
-        };
-      }
-    }();
-
-    auto const cam_proj_mtx = TransformProjectionMatrixForRendering(
-      Camera::CalculateProjectionMatrix(cam_data.type, cam_data.fov_vert_deg, cam_data.size_vert,
-        viewport_aspect,
-        cam_data.near_plane, cam_data.far_plane) * Matrix4::Translate(Vector3{cam_data.jitter_ndc, 0}));
-
-    auto const prev_cam_proj_mtx = prev_cam_data
-                                     ? TransformProjectionMatrixForRendering(
-                                       Camera::CalculateProjectionMatrix(prev_cam_data->type,
-                                         prev_cam_data->fov_vert_deg, prev_cam_data->size_vert, viewport_aspect,
-                                         prev_cam_data->near_plane, prev_cam_data->far_plane) * Matrix4::Translate(
-                                         Vector3{prev_cam_data->jitter_ndc, 0}))
-                                     : cam_proj_mtx;
-
-    auto const cam_view_proj_mtx{cam_view_mtx * cam_proj_mtx};
-    auto const prev_cam_view_proj_mtx{prev_cam_view_mtx * prev_cam_proj_mtx};
-
-    Frustum const cam_frust_ws{cam_view_proj_mtx};
+  for (auto cam_idx = 0uz; cam_idx < prepared_data_.cameras.size(); ++cam_idx) {
+    auto const& extracted_cam = packet.camera_views[cam_idx];
+    auto& prepared_cam = prepared_data_.cameras[cam_idx];
 
     auto const first_culled_light = static_cast<std::uint32_t>(prepared_data_.culled_light_indices.size());
-    auto const culled_light_count = static_cast<std::uint32_t>(CullLights(cam_frust_ws, frame_packet.light_data,
+    auto const culled_light_count = static_cast<std::uint32_t>(CullLights(prepared_cam.view.frustum_ws,
+      packet.light_data,
       prepared_data_.culled_light_indices));
     auto const cam_culled_light_indices = std::span{prepared_data_.culled_light_indices}.subspan(first_culled_light,
       culled_light_count);
 
-    auto const primary_view_idx = static_cast<std::uint32_t>(prepared_data_.views.size());
-    prepared_data_.views.emplace_back(cam_view_mtx, cam_proj_mtx, cam_view_proj_mtx, cam_frust_ws, cam_viewport,
-      cam_scissor, cam_data.near_plane, cam_data.far_plane);
+    auto const cascades = CalculateCameraShadowCascadeBoundaries(prepared_cam, packet.render_settings.shadow);
+    prepared_cam.dir_shadows = PrepareDirectionalShadows(packet.light_data, cam_culled_light_indices, extracted_cam,
+      cascades, prepared_cam.view.viewport.Width / prepared_cam.view.viewport.Height,
+      packet.render_settings.shadow.cascade_count, dir_shadow_map_arr_->GetTexSize(), prepared_data_.views);
 
-    auto const cascades = CalculateCameraShadowCascadeBoundaries(cam_data, frame_packet.render_settings.shadow);
-    auto const dir_shadows = PrepareDirectionalShadows(frame_packet, cam_culled_light_indices, cam_data, cascades,
-      viewport_aspect, frame_packet.render_settings.shadow.cascade_count, dir_shadow_map_arr_->GetTexSize(),
-      prepared_data_.views);
-
-    auto const first_pos_shadow = static_cast<std::uint32_t>(prepared_data_.pos_shadows.size());
-    auto const pos_shadow_count = PreparePositionalShadows(frame_packet.light_data, cam_culled_light_indices, cam_data,
-      prepared_data_.views[primary_view_idx], frame_packet.render_settings.shadow.distance,
-      pos_shadow_atlas_->GetSize(),
-      prepared_data_.views, prepared_data_.pos_shadows);
+    prepared_cam.first_pos_shadow = static_cast<std::uint32_t>(prepared_data_.pos_shadows.size());
+    prepared_cam.pos_shadow_count = PreparePositionalShadows(packet.light_data, cam_culled_light_indices, extracted_cam,
+      prepared_cam.view, packet.render_settings.shadow.distance, pos_shadow_atlas_->GetSize(), prepared_data_.views,
+      prepared_data_.pos_shadows);
 
     auto const first_visible_light = static_cast<std::uint32_t>(shader_visible_lights_.size());
 
@@ -736,15 +554,15 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
 
     auto const visible_light_count = static_cast<std::uint32_t>(shader_visible_lights_.size() - first_visible_light);
 
-    for (auto j = 0u; j < pos_shadow_count; ++j) {
-      auto const pos_shadow_idx = first_pos_shadow + j;
+    for (auto j = 0u; j < prepared_cam.pos_shadow_count; ++j) {
+      auto const pos_shadow_idx = prepared_cam.first_pos_shadow + j;
       auto const& shadow = prepared_data_.pos_shadows[pos_shadow_idx];
 
       auto const visible_light_idx = first_visible_light + shadow.local_culled_light_idx;
       shader_visible_lights_[visible_light_idx].positional_shadow_idx = pos_shadow_idx;
 
       auto const light_idx = shader_visible_lights_[visible_light_idx].light_idx;
-      auto const& light = frame_packet.light_data[light_idx];
+      auto const& light = packet.light_data[light_idx];
 
       ShaderPositionalLightShadow shader_shadow{};
       shader_shadow.allocated_mask = shadow.allocated_mask;
@@ -787,10 +605,10 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
       }
     };
 
-    if (dir_shadows) {
+    if (prepared_cam.dir_shadows) {
       auto const shadow_light_idx = prepared_data_.culled_light_indices[
-        first_culled_light + dir_shadows->local_culled_light_idx];
-      auto const& light = frame_packet.light_data[shadow_light_idx];
+        first_culled_light + prepared_cam.dir_shadows->local_culled_light_idx];
+      auto const& light = packet.light_data[shadow_light_idx];
 
       lighting_data.dir_shadow.light_idx = shadow_light_idx;
       lighting_data.dir_shadow.depth_bias = light.shadow_depth_bias;
@@ -800,18 +618,14 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
         lighting_data.dir_shadow.split_distances[j] = cascades[j].farClip;
       }
 
-      for (auto j = 0u; j < dir_shadows->view_count; ++j) {
-        lighting_data.dir_shadow.view_proj_matrices[j] = prepared_data_.views[dir_shadows->first_view + j].
+      for (auto j = 0u; j < prepared_cam.dir_shadows->view_count; ++j) {
+        lighting_data.dir_shadow.view_proj_matrices[j] = prepared_data_.views[prepared_cam.dir_shadows->first_view + j].
           view_proj_mtx;
       }
     }
 
     frame.GetUploadArena().UploadBuffer(cmd, camera_lighting_data_buf.cbvs[cam_idx], 0,
       as_bytes(std::span{&lighting_data, 1}));
-
-    prepared_data_.cam_data.emplace_back(cascades, dir_shadows, static_cast<std::uint32_t>(cam_idx),
-      first_pos_shadow, pos_shadow_count, primary_view_idx, prev_cam_view_proj_mtx, cam_data.jitter_ndc,
-      prev_cam_data ? prev_cam_data->jitter_ndc : cam_data.jitter_ndc);
   }
 
   // Upload visible lights
@@ -837,8 +651,8 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
     gpu_init_upload_work_recorded_ = true;
   }
 
-  if (frame_packet.render_settings.color_buffer_format != pso_color_format_) {
-    RecreateColorTargetPipelines(frame.GetDeferredReleaseQueue(), frame_packet.render_settings.color_buffer_format);
+  if (packet.render_settings.color_buffer_format != pso_color_format_) {
+    RecreateColorTargetPipelines(frame.GetDeferredReleaseQueue(), packet.render_settings.color_buffer_format);
   }
 
   cmd.End();
@@ -863,7 +677,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
   auto& prepass_cmd{frame.AcquireCommandList()};
   prepass_cmd.Begin(nullptr);
 
-  std::ranges::for_each(frame_packet.render_targets, [&prepass_cmd](std::shared_ptr<RenderTarget> const& rt) {
+  std::ranges::for_each(frame_packet.unique_render_targets, [&prepass_cmd](std::shared_ptr<RenderTarget> const& rt) {
     prepass_cmd.ClearRenderTarget(*rt->GetColorTex(), rt->GetDesc().color_clear_value, {});
   });
 
@@ -977,20 +791,15 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
   SetPerFrameConstants(per_frame_cb, frame_packet.ambient_light, frame_packet.skybox_intensity,
     frame_packet.render_settings.shadow, frame_packet.env_rotation);
 
-  for (auto const& [cam_idx, prepared_cam] : std::views::enumerate(prepared_data_.cam_data)) {
-    auto const& extracted_cam = frame_packet.cam_data[prepared_cam.extracted_data_idx];
-    auto const& cam_view = prepared_data_.views[prepared_cam.primary_view_idx];
-
+  for (auto const [cam_idx, prepared_cam] : std::views::enumerate(prepared_data_.cameras)) {
     // Compute render target dimensions
 
-    auto& target_rt{*frame_packet.render_targets[extracted_cam.rt_local_idx]};
-    auto const& target_rt_desc{target_rt.GetDesc()};
+    auto const& target_rt_desc = prepared_cam.rt->GetDesc();
+    auto const target_rt_width = target_rt_desc.width;
+    auto const target_rt_height = target_rt_desc.height;
 
-    auto const target_rt_width{target_rt_desc.width};
-    auto const target_rt_height{target_rt_desc.height};
-
-    auto const transient_rt_width{static_cast<UINT>(cam_view.viewport.Width)};
-    auto const transient_rt_height{static_cast<UINT>(cam_view.viewport.Height)};
+    auto const transient_rt_width = static_cast<UINT>(prepared_cam.view.viewport.Width);
+    auto const transient_rt_height = static_cast<UINT>(prepared_cam.view.viewport.Height);
 
     CD3DX12_VIEWPORT const transient_viewport{
       0.0f, 0.0f, static_cast<FLOAT>(transient_rt_width), static_cast<FLOAT>(transient_rt_height)
@@ -1054,8 +863,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     // Do not use after updating and view context creation.
     // Underlying vector may be reallocated and this reference can dangle.
     auto& cam_per_view_cb = AcquirePerViewConstantBuffer(frame_idx);
-    SetPerViewConstants(cam_per_view_cb, cam_view.view_mtx, cam_view.proj_mtx, cam_view.view_proj_mtx,
-      prepared_cam.prev_view_proj_mtx, cam_view.frustum_ws, cam_view.near_plane, cam_view.far_plane,
+    SetPerViewConstants(cam_per_view_cb, prepared_cam.view, prepared_cam.prev_view_proj_mtx,
       static_cast<int>(transient_rt_width), static_cast<int>(transient_rt_height));
 
     ViewContext const view_ctx{
@@ -1063,6 +871,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
       .height = transient_rt_height,
       .samp_point_clamp = samp_point_clamp_.Get(),
       .samp_point_wrap = samp_point_wrap_.Get(),
+      .samp_bi_clamp = samp_bi_clamp_.Get(),
       .per_view_cb = MakeObserver(cam_per_view_cb.GetBufferView().get()),
       .per_frame_cb = MakeObserver(per_frame_cb.GetBufferView().get())
     };
@@ -1115,8 +924,8 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     for (auto const& inst : frame_packet.mesh_instances) {
       auto& per_inst_cb = AcquirePerInstanceConstantBuffer(frame_idx);
-      SetPerInstanceConstants(per_inst_cb, inst.local_to_world_mtx, cam_view.view_mtx, cam_view.proj_mtx,
-        inst.prev_local_to_world_mtx, inst.max_abs_scaling, inst.disable_meshlet_culling);
+      SetPerInstanceConstants(per_inst_cb, inst.local_to_world_mtx, prepared_cam.view.view_mtx,
+        prepared_cam.view.proj_mtx, inst.prev_local_to_world_mtx, inst.max_abs_scaling, inst.disable_meshlet_culling);
 
       cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, pos_buf_idx), *inst.streams.pos);
       cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, norm_buf_idx), *inst.streams.norm);
@@ -1285,54 +1094,19 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
       DrawSubmesh(1, 0, 0, {}, {}, {}, cam_cmd);
     }
 
-    // TAA resolve
+    // TAA
 
-    {
-      auto& accum_tex = *extracted_cam.accum_rt->GetColorTex();
-      auto const& accum_tex_desc = accum_tex.GetDesc();
-
-      auto const taa_rt = rt_pool_->Acquire(RenderTarget::Desc{
-        .width = accum_tex_desc.width,
-        .height = accum_tex_desc.height,
-        .color_format = kTaaHistoryFormat,
-        .depth_stencil_format = std::nullopt,
-        .sample_count = 1,
-        .debug_name = L"TAA Resolve RT",
-        .enable_unordered_access = false,
-        .color_clear_value = std::array{0.0f, 0.0f, 0.0f, 1.0f}
-      }, frame);
-
-      cam_cmd.SetPipelineState(*taa_pso_);
-      cam_cmd.SetRenderTargets(std::array{static_cast<wand::Texture const*>(taa_rt->GetColorTex().get())}, nullptr);
-
-      cam_cmd.SetShaderResource(WAND_PARAM(TaaResolveDrawParams, color_tex_idx),
-        *color_hdr_rt->GetColorTex());
-      cam_cmd.SetShaderResource(WAND_PARAM(TaaResolveDrawParams, accum_tex_idx),
-        accum_tex);
-      cam_cmd.SetShaderResource(WAND_PARAM(TaaResolveDrawParams, depth_tex_idx),
-        *depth_sample_rt->GetDepthStencilTex());
-      cam_cmd.SetShaderResource(WAND_PARAM(TaaResolveDrawParams, velocity_tex_idx),
-        *velocity_rt->GetColorTex());
-      cam_cmd.SetPipelineParameter(WAND_PARAM(TaaResolveDrawParams, linear_samp_idx),
-        samp_bi_clamp_.Get());
-      cam_cmd.SetPipelineParameter(WAND_PARAM(TaaResolveDrawParams, jitter_x),
-        prepared_cam.jitter_ndc[0]);
-      cam_cmd.SetPipelineParameter(WAND_PARAM(TaaResolveDrawParams, jitter_y),
-        prepared_cam.jitter_ndc[1]);
-      cam_cmd.SetPipelineParameter(WAND_PARAM(TaaResolveDrawParams, reset_history),
-        extracted_cam.accum_tex_empty ? 1u : 0u);
-
-      cam_cmd.ClearRenderTarget(*taa_rt->GetColorTex(), std::array{0.0f, 0.0f, 0.0f, 1.0f}, {});
-      cam_cmd.DrawInstanced(3, 1, 0, 0);
-      cam_cmd.CopyTexture(accum_tex, *taa_rt->GetColorTex());
-    }
+    auto const [post_process_input_tex] = taa_pass_.Record(cam_cmd, frame, view_ctx, {
+      .color_hdr_tex = color_hdr_rt->GetColorTex().get(),
+      .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
+      .velocity_tex = velocity_rt->GetColorTex().get(),
+      .cam = &prepared_cam
+    });
 
     // Post-processing pass
 
-    auto const* const post_process_input_tex = extracted_cam.accum_rt->GetColorTex().get();
-
-    cam_cmd.SetViewports(std::span{&cam_view.viewport, 1});
-    cam_cmd.SetScissorRects(std::span{&cam_view.scissor, 1});
+    cam_cmd.SetViewports(std::span{&prepared_cam.view.viewport, 1});
+    cam_cmd.SetScissorRects(std::span{&prepared_cam.view.scissor, 1});
 
     cam_cmd.SetPipelineState(*post_process_pso_);
     cam_cmd.SetShaderResource(WAND_PARAM(PostProcessDrawParams, in_tex_idx), *post_process_input_tex);
@@ -1340,7 +1114,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
       frame_packet.render_settings.inv_gamma);
     cam_cmd.SetPipelineParameter(WAND_PARAM(PostProcessDrawParams, bi_clamp_samp_idx), samp_bi_clamp_.Get());
     cam_cmd.SetRenderTargets(std::span{
-      std::array{static_cast<wand::Texture const*>(target_rt.GetColorTex().get())}.data(), 1
+      std::array{static_cast<wand::Texture const*>(prepared_cam.rt->GetColorTex().get())}.data(), 1
     }, nullptr);
     cam_cmd.DrawInstanced(3, 1, 0, 0);
 
@@ -1354,9 +1128,9 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
         *gizmo_color_buffers_[frame_idx].GetBufferView());
       cam_cmd.SetConstantBuffer(WAND_PARAM(GizmoDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
       cam_cmd.SetRenderTargets(std::span{
-        std::array{static_cast<wand::Texture const*>(target_rt.GetColorTex().get())}.data(), 1
+        std::array{static_cast<wand::Texture const*>(prepared_cam.rt->GetColorTex().get())}.data(), 1
       }, nullptr);
-      cam_cmd.SetScissorRects(std::span{&cam_view.scissor, 1});
+      cam_cmd.SetScissorRects(std::span{&prepared_cam.view.scissor, 1});
       cam_cmd.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
       cam_cmd.DrawInstanced(2, static_cast<UINT>(frame_packet.gizmo_data.line_count), 0, 0);
     }
@@ -1504,27 +1278,13 @@ auto SceneRenderer::SetGamma(f32 const gamma) noexcept -> void {
 }
 
 
-auto SceneRenderer::FindOrAddRenderTargetInPacket(std::shared_ptr<RenderTarget> const& rt,
-                                                  ExtractedFrameData& packet) -> std::uint32_t {
-  std::uint32_t idx;
-
-  if (auto const it{std::ranges::find(packet.render_targets, rt)}; it != std::ranges::end(packet.render_targets)) {
-    idx = static_cast<std::uint32_t>(it - packet.render_targets.begin());
-  } else {
-    idx = static_cast<std::uint32_t>(packet.render_targets.size());
-    packet.render_targets.emplace_back(rt);
-  }
-
-  return idx;
-}
-
-
-auto SceneRenderer::CalculateCameraShadowCascadeBoundaries(CameraData const& cam_data,
-                                                           ShadowParams const& shadow_params) ->
-  ShadowCascadeBoundaries {
-  auto const cam_near{cam_data.near_plane};
-  auto const shadow_distance{std::min(cam_data.far_plane, shadow_params.distance)};
-  auto const shadowed_frustum_depth{shadow_distance - cam_near};
+auto SceneRenderer::CalculateCameraShadowCascadeBoundaries(
+  PreparedCamera const& cam,
+  ShadowParams const& shadow_params
+) -> ShadowCascadeBoundaries {
+  auto const cam_near = cam.view.near_plane;
+  auto const shadow_distance = std::min(cam.view.far_plane, shadow_params.distance);
+  auto const shadowed_frustum_depth = shadow_distance - cam_near;
 
   ShadowCascadeBoundaries boundaries;
 
@@ -1594,14 +1354,14 @@ auto SceneRenderer::CullLights(Frustum const& frustum_ws, std::span<LightData co
 
 
 auto SceneRenderer::PrepareDirectionalShadows(
-  ExtractedFrameData const& frame_packet,
+  std::span<LightData const> const lights,
   std::span<unsigned const> const cam_culled_light_indices,
-  CameraData const& cam_data,
+  CameraView const& cam,
   ShadowCascadeBoundaries const& shadow_cascade_boundaries,
   float const rt_aspect,
   std::uint32_t const cascade_count,
   std::uint32_t const shadow_map_size,
-  std::vector<PreparedView>& views
+  std::vector<RenderView>& views
 ) -> std::optional<PreparedDirectionalShadows> {
   std::optional<std::uint32_t> local_visible_light_idx;
   auto const first_view = static_cast<std::uint32_t>(views.size());
@@ -1609,7 +1369,7 @@ auto SceneRenderer::PrepareDirectionalShadows(
   for (auto i = 0u; i < static_cast<std::uint32_t>(cam_culled_light_indices.size()); ++i) {
     auto const light_idx = cam_culled_light_indices[i];
 
-    if (auto const light = frame_packet.light_data[light_idx];
+    if (auto const light = lights[light_idx];
       light.type == LightComponent::Type::Directional && light.casts_shadow) {
       enum FrustumVertex : std::uint8_t {
         kFrustumVertexNearTopRight    = 0,
@@ -1622,55 +1382,55 @@ auto SceneRenderer::PrepareDirectionalShadows(
         kFrustumVertexFarBottomRight  = 7,
       };
 
-      auto const cam_near = cam_data.near_plane;
-      auto const cam_far = cam_data.far_plane;
+      auto const cam_near = cam.near_plane;
+      auto const cam_far = cam.far_plane;
 
       // Order of vertices is CCW from top right, near first
-      auto const frustum_verts_ws = [&cam_data, rt_aspect, cam_near, cam_far] {
+      auto const frustum_verts_ws = [&cam, rt_aspect, cam_near, cam_far] {
         std::array<Vector3, 8> ret;
 
-        auto const near_world_forward = cam_data.position + cam_data.forward * cam_near;
-        auto const far_world_forward = cam_data.position + cam_data.forward * cam_far;
+        auto const near_world_forward = cam.position + cam.forward * cam_near;
+        auto const far_world_forward = cam.position + cam.forward * cam_far;
 
-        switch (cam_data.type) {
+        switch (cam.type) {
           case Camera::Type::Perspective: {
-            auto const tan_half_fov = std::tan(ToRadians(cam_data.fov_vert_deg / 2.0f));
+            auto const tan_half_fov = std::tan(ToRadians(cam.fov_vert_deg / 2.0f));
             auto const near_extent_y = cam_near * tan_half_fov;
             auto const near_extent_x = near_extent_y * rt_aspect;
             auto const far_extent_y = cam_far * tan_half_fov;
             auto const far_extent_x = far_extent_y * rt_aspect;
 
-            ret[kFrustumVertexNearTopRight] = near_world_forward + cam_data.right * near_extent_x + cam_data.up *
+            ret[kFrustumVertexNearTopRight] = near_world_forward + cam.right * near_extent_x + cam.up *
                                               near_extent_y;
-            ret[kFrustumVertexNearTopLeft] = near_world_forward - cam_data.right * near_extent_x + cam_data.up *
+            ret[kFrustumVertexNearTopLeft] = near_world_forward - cam.right * near_extent_x + cam.up *
                                              near_extent_y;
-            ret[kFrustumVertexNearBottomLeft] = near_world_forward - cam_data.right * near_extent_x - cam_data.up *
+            ret[kFrustumVertexNearBottomLeft] = near_world_forward - cam.right * near_extent_x - cam.up *
                                                 near_extent_y;
             ret[kFrustumVertexNearBottomRight] =
-              near_world_forward + cam_data.right * near_extent_x - cam_data.up * near_extent_y;
-            ret[kFrustumVertexFarTopRight] = far_world_forward + cam_data.right * far_extent_x + cam_data.up *
+              near_world_forward + cam.right * near_extent_x - cam.up * near_extent_y;
+            ret[kFrustumVertexFarTopRight] = far_world_forward + cam.right * far_extent_x + cam.up *
                                              far_extent_y;
-            ret[kFrustumVertexFarTopLeft] = far_world_forward - cam_data.right * far_extent_x + cam_data.up *
+            ret[kFrustumVertexFarTopLeft] = far_world_forward - cam.right * far_extent_x + cam.up *
                                             far_extent_y;
-            ret[kFrustumVertexFarBottomLeft] = far_world_forward - cam_data.right * far_extent_x - cam_data.up *
+            ret[kFrustumVertexFarBottomLeft] = far_world_forward - cam.right * far_extent_x - cam.up *
                                                far_extent_y;
-            ret[kFrustumVertexFarBottomRight] = far_world_forward + cam_data.right * far_extent_x - cam_data.up *
+            ret[kFrustumVertexFarBottomRight] = far_world_forward + cam.right * far_extent_x - cam.up *
                                                 far_extent_y;
             break;
           }
           case Camera::Type::Orthographic: {
-            auto const extent_x = cam_data.size_vert / 2.0f;
+            auto const extent_x = cam.size_vert / 2.0f;
             auto const extent_y = extent_x / rt_aspect;
 
-            ret[kFrustumVertexNearTopRight] = near_world_forward + cam_data.right * extent_x + cam_data.up * extent_y;
-            ret[kFrustumVertexNearTopLeft] = near_world_forward - cam_data.right * extent_x + cam_data.up * extent_y;
-            ret[kFrustumVertexNearBottomLeft] = near_world_forward - cam_data.right * extent_x - cam_data.up * extent_y;
+            ret[kFrustumVertexNearTopRight] = near_world_forward + cam.right * extent_x + cam.up * extent_y;
+            ret[kFrustumVertexNearTopLeft] = near_world_forward - cam.right * extent_x + cam.up * extent_y;
+            ret[kFrustumVertexNearBottomLeft] = near_world_forward - cam.right * extent_x - cam.up * extent_y;
             ret[kFrustumVertexNearBottomRight] =
-              near_world_forward + cam_data.right * extent_x - cam_data.up * extent_y;
-            ret[kFrustumVertexFarTopRight] = far_world_forward + cam_data.right * extent_x + cam_data.up * extent_y;
-            ret[kFrustumVertexFarTopLeft] = far_world_forward - cam_data.right * extent_x + cam_data.up * extent_y;
-            ret[kFrustumVertexFarBottomLeft] = far_world_forward - cam_data.right * extent_x - cam_data.up * extent_y;
-            ret[kFrustumVertexFarBottomRight] = far_world_forward + cam_data.right * extent_x - cam_data.up * extent_y;
+              near_world_forward + cam.right * extent_x - cam.up * extent_y;
+            ret[kFrustumVertexFarTopRight] = far_world_forward + cam.right * extent_x + cam.up * extent_y;
+            ret[kFrustumVertexFarTopLeft] = far_world_forward - cam.right * extent_x + cam.up * extent_y;
+            ret[kFrustumVertexFarBottomLeft] = far_world_forward - cam.right * extent_x - cam.up * extent_y;
+            ret[kFrustumVertexFarBottomRight] = far_world_forward + cam.right * extent_x - cam.up * extent_y;
             break;
           }
         }
@@ -1780,11 +1540,11 @@ auto SceneRenderer::PrepareDirectionalShadows(
 auto SceneRenderer::PreparePositionalShadows(
   std::span<LightData const> const lights,
   std::span<std::uint32_t const> const cam_culled_light_indices,
-  CameraData const& cam,
-  PreparedView const& cam_view,
+  CameraView const& cam,
+  RenderView const& cam_view,
   float const shadow_distance,
   std::uint32_t const atlas_size,
-  std::vector<PreparedView>& views,
+  std::vector<RenderView>& views,
   std::vector<PreparedPositionalShadow>& shadows
 ) -> std::uint32_t {
   auto const first_shadow = static_cast<std::uint32_t>(shadows.size());
@@ -1812,8 +1572,8 @@ auto SceneRenderer::PreparePositionalShadows(
 auto SceneRenderer::GeneratePositionalShadowCandidates(
   std::span<LightData const> const lights,
   std::span<std::uint32_t const> const cam_culled_light_indices,
-  CameraData const& cam,
-  PreparedView const& cam_view,
+  CameraView const& cam,
+  RenderView const& cam_view,
   float const shadow_distance,
   std::vector<PreparedPositionalShadow>& shadows
 ) -> std::uint32_t {
@@ -1940,7 +1700,7 @@ auto SceneRenderer::AllocatePositionalShadows(
   std::span<unsigned const> const cam_culled_light_indices,
   std::uint32_t const shadow_atlas_size,
   std::span<PreparedPositionalShadow> const shadows,
-  std::vector<PreparedView>& views
+  std::vector<RenderView>& views
 ) -> void {
   std::ranges::sort(shadow_alloc_candidates_, [](auto const& lhs, auto const& rhs) {
     if (lhs.priority > rhs.priority) {
@@ -2127,10 +1887,10 @@ auto SceneRenderer::EnsureCameraLightingBufferCapacity(
 
 
 auto SceneRenderer::RecordDirectionalShadows(
-  ExtractedFrameData const& frame_packet,
+  ExtractedFrame const& frame_packet,
   RenderFrame const& frame,
   PreparedDirectionalShadows const& shadows,
-  std::span<PreparedView const> const views,
+  std::span<RenderView const> const views,
   wand::CommandList& cmd
 ) -> void {
   cmd.SetPipelineState(*shadow_pso_);
@@ -2146,10 +1906,10 @@ auto SceneRenderer::RecordDirectionalShadows(
 
 
 auto SceneRenderer::RecordPositionalShadows(
-  ExtractedFrameData const& frame_packet,
+  ExtractedFrame const& frame_packet,
   RenderFrame const& frame,
   std::span<PreparedPositionalShadow const> const shadows,
-  std::span<PreparedView const> const views,
+  std::span<RenderView const> const views,
   wand::CommandList& cmd
 ) -> void {
   cmd.SetPipelineState(*shadow_pso_);
@@ -2182,35 +1942,30 @@ auto SceneRenderer::SetPerFrameConstants(MappedConstantBuffer<ShaderPerFrameCons
 
 auto SceneRenderer::SetPerViewConstants(
   MappedConstantBuffer<ShaderPerViewConstants>& cb,
-  Matrix4 const& view_mtx,
-  Matrix4 const& proj_mtx,
-  Matrix4 const& view_proj_mtx,
+  RenderView const& view,
   Matrix4 const& prev_view_proj_mtx,
-  Frustum const& frustum_ws,
-  float const near_clip_plane,
-  float const far_clip_plane,
   int const rt_width,
   int const rt_height
 ) -> void {
   ShaderPerViewConstants data;
-  data.viewMtx = view_mtx;
-  data.invViewMtx = view_mtx.Inverse();
-  data.projMtx = proj_mtx;
-  data.invProjMtx = proj_mtx.Inverse();
-  data.viewProjMtx = view_proj_mtx;
+  data.viewMtx = view.view_mtx;
+  data.invViewMtx = view.view_mtx.Inverse();
+  data.projMtx = view.proj_mtx;
+  data.invProjMtx = view.proj_mtx.Inverse();
+  data.viewProjMtx = view.view_proj_mtx;
   data.invViewProjMtx = data.viewProjMtx.Inverse();
   data.prev_view_proj_mtx = prev_view_proj_mtx;
 
   for (auto i = 0; i < 6; i++) {
-    data.frustum_planes_ws[i] = frustum_ws.GetPlanes()[i];
+    data.frustum_planes_ws[i] = view.frustum_ws.GetPlanes()[i];
   }
 
   // View-space camera center: (0,0,0,1) for perspective, (0,0,-1,0) for ortho,
   // i.e. the direction back toward the viewer (the view looks down +Z).
-  Vector4 const eye_vs{0, 0, -proj_mtx[3][3], proj_mtx[2][3]};
+  Vector4 const eye_vs{0, 0, -view.proj_mtx[3][3], view.proj_mtx[2][3]};
   data.eye_ws = eye_vs * data.invViewMtx;
-  data.near_clip_plane = near_clip_plane;
-  data.far_clip_plane = far_clip_plane;
+  data.near_clip_plane = view.near_plane;
+  data.far_clip_plane = view.far_plane;
   data.screenSize = Vector2{rt_width, rt_height};
 
   cb.GetData() = data;
@@ -2265,13 +2020,6 @@ auto SceneRenderer::RecreateColorTargetPipelines(DeferredReleaseQueue& release_q
   }, sizeof(SkyboxDrawParams) / 4);
 
   pso_color_format_ = color_buffer_format;
-}
-
-
-auto SceneRenderer::ReleaseUnusedViewHistories(RenderFrame const& frame) -> void {
-  std::erase_if(view_histories_, [&frame](auto const& entry) {
-    return frame.GetNumber() - entry.second.last_used_frame > kViewHistoryMaxUnusedFrames;
-  });
 }
 
 
@@ -2350,7 +2098,7 @@ auto SceneRenderer::RecordGpuInitWork(RenderFrame& frame) const -> void {
   };
 
   D3D12_RECT const brdf_integration_scissor_rect{
-    0, 0, static_cast<LONG>(kBrdfIntegrationMapSize), static_cast<LONG>(kBrdfIntegrationMapSize)
+    0, 0, kBrdfIntegrationMapSize, kBrdfIntegrationMapSize
   };
 
   auto& cmd{frame.AcquireCommandList()};
@@ -2368,8 +2116,8 @@ auto SceneRenderer::RecordGpuInitWork(RenderFrame& frame) const -> void {
 }
 
 
-auto SceneRenderer::RecordDepthOnlyPass(ExtractedFrameData const& frame_packet, RenderFrame const& frame,
-                                        PreparedView const& view, std::uint32_t const rt_idx,
+auto SceneRenderer::RecordDepthOnlyPass(ExtractedFrame const& frame_packet, RenderFrame const& frame,
+                                        RenderView const& view, std::uint32_t const rt_idx,
                                         wand::CommandList& cmd) -> void {
   cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, rt_idx), rt_idx);
 
@@ -2377,8 +2125,8 @@ auto SceneRenderer::RecordDepthOnlyPass(ExtractedFrameData const& frame_packet, 
   cmd.SetScissorRects(std::span{&view.scissor, 1});
 
   auto& per_view_cb{AcquirePerViewConstantBuffer(frame.GetIndex())};
-  SetPerViewConstants(per_view_cb, view.view_mtx, view.proj_mtx, view.view_proj_mtx, {}, view.frustum_ws,
-    view.near_plane, view.far_plane, static_cast<int>(view.viewport.Width), static_cast<int>(view.viewport.Height));
+  SetPerViewConstants(per_view_cb, view, {}, static_cast<int>(view.viewport.Width),
+    static_cast<int>(view.viewport.Height));
   cmd.SetConstantBuffer(WAND_PARAM(DepthOnlyDrawParams, per_view_cb_idx), *per_view_cb.GetBufferView());
 
   for (auto const& inst : frame_packet.mesh_instances) {

@@ -1,10 +1,14 @@
 #pragma once
 
+#include <memory>
 #include <span>
 
 #include "wand/wand.hpp"
 
 #include "sorcery/Math.hpp"
+#include "sorcery/viewport.hpp"
+#include "sorcery/host/rendering/view_history_key.hpp"
+#include "sorcery/rendering/Camera.hpp"
 
 
 namespace sorcery::rendering {
@@ -36,5 +40,26 @@ struct MeshInstance {
   Matrix4 prev_local_to_world_mtx;
   float max_abs_scaling;
   bool disable_meshlet_culling;
+};
+
+
+struct CameraView {
+  Vector3 position;
+  Vector3 right;
+  Vector3 up;
+  Vector3 forward;
+
+  float near_plane;
+  float far_plane;
+
+  Camera::Type type;
+  float fov_vert_deg;
+  float size_vert;
+
+  NormalizedViewport normalized_viewport;
+
+  std::shared_ptr<RenderTarget> rt;
+
+  ViewHistoryKey history;
 };
 }

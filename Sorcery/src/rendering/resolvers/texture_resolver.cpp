@@ -2,7 +2,7 @@
 
 #include <cassert>
 
-#include "rendering/render_resource_registry.hpp"
+#include "rendering/registries/render_resource_registry.hpp"
 #include "sorcery/assets/Cubemap.hpp"
 #include "sorcery/assets/Texture2D.hpp"
 #include "sorcery/host/rendering/upload_arena.hpp"

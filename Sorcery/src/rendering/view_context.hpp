@@ -15,6 +15,7 @@ struct ViewContext {
 
   wand::Sampler samp_point_clamp;
   wand::Sampler samp_point_wrap;
+  wand::Sampler samp_bi_clamp;
 
   ObserverPtr<wand::BufferView> per_view_cb;
   ObserverPtr<wand::BufferView> per_frame_cb;

@@ -9,8 +9,9 @@
 
 #include <wand/wand.hpp>
 
-#include "passes/ssr_pass.hpp"
+#include "rendering/camera_setup.hpp"
 #include "rendering/constant_buffer.hpp"
+#include "rendering/prepared_frame.hpp"
 #include "rendering/render_formats.hpp"
 #include "rendering/render_settings.hpp"
 #include "rendering/scene_snapshot.hpp"
@@ -20,10 +21,13 @@
 #include "rendering/ssao_params.hpp"
 #include "rendering/structured_buffer.hpp"
 #include "rendering/temporary_render_target_pool.hpp"
+#include "rendering/extractors/camera_extractor.hpp"
 #include "rendering/extractors/mesh_extractor.hpp"
 #include "rendering/extractors/skinning_extractor.hpp"
 #include "rendering/passes/skinning_pass.hpp"
 #include "rendering/passes/ssao_pass.hpp"
+#include "rendering/passes/ssr_pass.hpp"
+#include "rendering/passes/taa_pass.hpp"
 #include "sorcery/Bounds.hpp"
 #include "sorcery/Color.hpp"
 #include "sorcery/Math.hpp"
@@ -43,6 +47,7 @@ class InstanceResolver;
 class RenderFrame;
 class RenderWorld;
 struct RenderSubmesh;
+class ViewStateRegistry;
 
 
 class SceneRenderer {
@@ -53,7 +58,8 @@ public:
     TextureResolver& tex_resolver,
     MeshResolver& mesh_resolver,
     MaterialResolver& mtl_resolver,
-    InstanceResolver& instance_resolver
+    InstanceResolver& instance_resolver,
+    ViewStateRegistry& view_state_registry
   );
   SceneRenderer(SceneRenderer const&) = delete;
   SceneRenderer(SceneRenderer&&) = delete;
@@ -127,43 +133,18 @@ private:
   };
 
 
-  struct CameraData {
-    Vector3 position;
-    Vector3 right;
-    Vector3 up;
-    Vector3 forward;
-
-    float near_plane;
-    float far_plane;
-
-    Camera::Type type;
-    float fov_vert_deg;
-    float size_vert;
-
-    NormalizedViewport viewport;
-
-    unsigned rt_local_idx;
-    RenderTarget const* accum_rt;
-
-    ViewHistoryKey history;
-
-    bool accum_tex_empty;
-
-    Vector2 jitter_ndc;
-  };
-
-
   struct GizmoDrawData {
     std::uint64_t line_count;
   };
 
 
-  struct ExtractedFrameData {
+  struct ExtractedFrame {
     std::vector<LightData> light_data;
-    std::vector<CameraData> cam_data;
     std::vector<MeshInstance> mesh_instances;
     std::vector<SkinningInstance> skinning_instances;
-    std::vector<std::shared_ptr<RenderTarget>> render_targets;
+
+    std::vector<CameraView> camera_views;
+    std::vector<std::shared_ptr<RenderTarget>> unique_render_targets;
 
     GizmoDrawData gizmo_data;
 
@@ -182,69 +163,6 @@ private:
     Vector3 ambient_light;
     float skybox_intensity;
     Quaternion env_rotation;
-  };
-
-
-  struct PreparedView {
-    Matrix4 view_mtx;
-    Matrix4 proj_mtx;
-    Matrix4 view_proj_mtx;
-
-    Frustum frustum_ws;
-
-    D3D12_VIEWPORT viewport;
-    D3D12_RECT scissor;
-
-    float near_plane;
-    float far_plane;
-  };
-
-
-  struct PreparedDirectionalShadows {
-    // Index into the camera's culled light index slice.
-    std::uint32_t local_culled_light_idx;
-
-    std::uint32_t first_view;
-    std::uint32_t view_count;
-  };
-
-
-  struct PreparedPositionalShadow {
-    // Index into the camera's culled light index slice.
-    std::uint32_t local_culled_light_idx;
-
-    // Bit N means shadow map / cube face N was successfully allocated.
-    std::uint8_t allocated_mask;
-
-    // Valid if bit N is set.
-    std::array<std::uint32_t, 6> view_indices;
-  };
-
-
-  struct PreparedCameraData {
-    ShadowCascadeBoundaries cascade_boundaries;
-
-    std::optional<PreparedDirectionalShadows> dir_shadows;
-
-    std::uint32_t extracted_data_idx;
-
-    std::uint32_t first_pos_shadow;
-    std::uint32_t pos_shadow_count;
-
-    std::uint32_t primary_view_idx;
-
-    Matrix4 prev_view_proj_mtx;
-
-    Vector2 jitter_ndc;
-    Vector2 prev_jitter_ndc;
-  };
-
-
-  struct PreparedFrameData {
-    std::vector<PreparedCameraData> cam_data;
-    std::vector<std::uint32_t> culled_light_indices;
-    std::vector<PreparedView> views;
-    std::vector<PreparedPositionalShadow> pos_shadows;
   };
 
 
@@ -279,21 +197,9 @@ private:
   };
 
 
-  struct ViewHistory {
-    std::unique_ptr<RenderTarget> taa_accum_rt;
-    std::uint64_t last_used_frame;
-  };
-
-
-  [[nodiscard]] static
-  auto FindOrAddRenderTargetInPacket(
-    std::shared_ptr<RenderTarget> const& rt,
-    ExtractedFrameData& packet
-  ) -> std::uint32_t;
-
   [[nodiscard]] static
   auto CalculateCameraShadowCascadeBoundaries(
-    CameraData const& cam_data,
+    PreparedCamera const& cam,
     ShadowParams const& shadow_params
   ) -> ShadowCascadeBoundaries;
 
@@ -308,14 +214,14 @@ private:
 
   [[nodiscard]] static
   auto PrepareDirectionalShadows(
-    ExtractedFrameData const& frame_packet,
+    std::span<LightData const> lights,
     std::span<unsigned const> cam_culled_light_indices,
-    CameraData const& cam_data,
+    CameraView const& cam,
     ShadowCascadeBoundaries const& shadow_cascade_boundaries,
     float rt_aspect,
     std::uint32_t cascade_count,
     std::uint32_t shadow_map_size,
-    std::vector<PreparedView>& views
+    std::vector<RenderView>& views
   ) -> std::optional<PreparedDirectionalShadows>;
 
   // Returns the number of shadows placed in the output container.
@@ -323,11 +229,11 @@ private:
   auto PreparePositionalShadows(
     std::span<LightData const> lights,
     std::span<std::uint32_t const> cam_culled_light_indices,
-    CameraData const& cam,
-    PreparedView const& cam_view,
+    CameraView const& cam,
+    RenderView const& cam_view,
     float shadow_distance,
     std::uint32_t atlas_size,
-    std::vector<PreparedView>& views,
+    std::vector<RenderView>& views,
     std::vector<PreparedPositionalShadow>& shadows
   ) -> std::uint32_t;
 
@@ -336,8 +242,8 @@ private:
   auto GeneratePositionalShadowCandidates(
     std::span<LightData const> lights,
     std::span<std::uint32_t const> cam_culled_light_indices,
-    CameraData const& cam,
-    PreparedView const& cam_view,
+    CameraView const& cam,
+    RenderView const& cam_view,
     float shadow_distance,
     std::vector<PreparedPositionalShadow>& shadows
   ) -> std::uint32_t;
@@ -347,7 +253,7 @@ private:
     std::span<unsigned const> cam_culled_light_indices,
     std::uint32_t shadow_atlas_size,
     std::span<PreparedPositionalShadow> shadows,
-    std::vector<PreparedView>& views
+    std::vector<RenderView>& views
   ) -> void;
 
   static
@@ -359,18 +265,18 @@ private:
   ) -> void;
 
   auto RecordDirectionalShadows(
-    ExtractedFrameData const& frame_packet,
+    ExtractedFrame const& frame_packet,
     RenderFrame const& frame,
     PreparedDirectionalShadows const& shadows,
-    std::span<PreparedView const> views,
+    std::span<RenderView const> views,
     wand::CommandList& cmd
   ) -> void;
 
   auto RecordPositionalShadows(
-    ExtractedFrameData const& frame_packet,
+    ExtractedFrame const& frame_packet,
     RenderFrame const& frame,
     std::span<PreparedPositionalShadow const> shadows,
-    std::span<PreparedView const> views,
+    std::span<RenderView const> views,
     wand::CommandList& cmd
   ) -> void;
 
@@ -386,13 +292,8 @@ private:
   static
   auto SetPerViewConstants(
     MappedConstantBuffer<ShaderPerViewConstants>& cb,
-    Matrix4 const& view_mtx,
-    Matrix4 const& proj_mtx,
-    Matrix4 const& view_proj_mtx,
+    RenderView const& view,
     Matrix4 const& prev_view_proj_mtx,
-    Frustum const& frustum_ws,
-    float near_clip_plane,
-    float far_clip_plane,
     int rt_width,
     int rt_height
   ) -> void;
@@ -409,7 +310,6 @@ private:
 
   auto RecreateColorTargetPipelines(DeferredReleaseQueue& release_queue, DXGI_FORMAT color_buffer_format) -> void;
 
-  auto ReleaseUnusedViewHistories(RenderFrame const& frame) -> void;
   auto ReleaseUnusedEnvironmentLighting(RenderFrame const& frame) -> void;
 
   auto CreatePerViewConstantBuffers(UINT count) -> void;
@@ -423,9 +323,9 @@ private:
   auto RecordGpuInitWork(RenderFrame& frame) const -> void;
 
   auto RecordDepthOnlyPass(
-    ExtractedFrameData const& frame_packet,
+    ExtractedFrame const& frame_packet,
     RenderFrame const& frame,
-    PreparedView const& view, std::uint32_t rt_idx, wand::CommandList& cmd
+    RenderView const& view, std::uint32_t rt_idx, wand::CommandList& cmd
   ) -> void;
 
   static
@@ -448,15 +348,12 @@ private:
     wand::CommandList& cmd
   ) -> void;
 
-  static constexpr unsigned kTaaSubpixelSampleCount{8};
   static constexpr UINT kIrradianceMapSize{64};
   static constexpr UINT kPrefilteredEnvMapSize{1024};
   static constexpr UINT kBrdfIntegrationMapSize{128};
   static constexpr auto kFramePacketInvalidIdx{~0u};
   static constexpr std::uint64_t kEnvironmentLightingMaxUnusedFrames{10};
   static_assert(kEnvironmentLightingMaxUnusedFrames >= kFramesInFlight && "Environment lighting lifetime too short!");
-  static constexpr std::uint64_t kViewHistoryMaxUnusedFrames{10};
-  static_assert(kViewHistoryMaxUnusedFrames >= kFramesInFlight && "View history lifetime too short!");
 
   ObserverPtr<wand::GraphicsDevice> device_;
   ObserverPtr<TemporaryRenderTargetPool> rt_pool_;
@@ -492,7 +389,6 @@ private:
   wand::SharedDeviceHandle<wand::PipelineState> deferred_lighting_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> post_process_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> skybox_pso_;
-  wand::SharedDeviceHandle<wand::PipelineState> taa_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> irradiance_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> envmap_prefilter_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> brdf_integration_pso_;
@@ -506,7 +402,7 @@ private:
   wand::UniqueSamplerHandle samp_af16_wrap_;
   wand::UniqueSamplerHandle samp_point_wrap_;
 
-  std::array<ExtractedFrameData, kFramesInFlight> frame_packets_;
+  std::array<ExtractedFrame, kFramesInFlight> frame_packets_;
   PreparedFrameData prepared_data_;
   std::vector<ShadowAllocCandidate> shadow_alloc_candidates_;
   std::vector<ShaderLight> shader_lights_;
@@ -515,10 +411,14 @@ private:
 
   SkinningExtractor skinning_extractor_;
   MeshExtractor mesh_extractor_;
+  CameraExtractor camera_extractor_;
+
+  CameraSetup camera_setup_;
 
   SkinningPass skinning_pass_;
   SsaoPass ssao_pass_;
   SsrPass ssr_pass_;
+  TaaPass taa_pass_;
 
   UINT next_per_instance_cb_idx_{0};
   UINT next_per_view_cb_idx_{0};
@@ -548,7 +448,6 @@ private:
 
   DXGI_FORMAT pso_color_format_{DXGI_FORMAT_UNKNOWN};
 
-  std::unordered_map<ViewHistoryKey, ViewHistory> view_histories_;
   std::unordered_map<ObserverPtr<wand::Texture const>, EnvironmentLighting> env_lighting_cache_;
 
   bool gpu_init_upload_work_recorded_{false};

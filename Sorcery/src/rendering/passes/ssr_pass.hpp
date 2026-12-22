@@ -2,13 +2,13 @@
 
 #include "wand/wand.hpp"
 
-#include "rendering/render_settings.hpp"
 #include "rendering/view_context.hpp"
 
 
 namespace sorcery::rendering {
 class RenderFrame;
 class TemporaryRenderTargetPool;
+struct RenderSettings;
 
 
 class SsrPass {

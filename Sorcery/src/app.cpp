@@ -7,10 +7,11 @@
 #include "wand/wand.hpp"
 
 #include "rendering/frame_scheduler.hpp"
-#include "rendering/render_instance_registry.hpp"
-#include "rendering/render_resource_registry.hpp"
 #include "rendering/scene_renderer.hpp"
 #include "rendering/temporary_render_target_pool.hpp"
+#include "rendering/registries/render_instance_registry.hpp"
+#include "rendering/registries/render_resource_registry.hpp"
+#include "rendering/registries/view_state_registry.hpp"
 #include "rendering/resolvers/instance_resolver.hpp"
 #include "rendering/resolvers/material_resolver.hpp"
 #include "rendering/resolvers/mesh_resolver.hpp"
@@ -112,12 +113,14 @@ struct App::Data {
   ObjectRegistry object_registry;
   rendering::RenderResourceRegistry render_resource_registry{*graphics_device, object_registry};
   rendering::RenderInstanceRegistry render_instance_registry{object_registry};
+  rendering::ViewStateRegistry view_state_registry;
   rendering::TextureResolver texture_resolver{*graphics_device, render_resource_registry};
   rendering::MeshResolver mesh_resolver{*graphics_device, render_resource_registry};
   rendering::MaterialResolver material_resolver{*graphics_device, render_resource_registry, texture_resolver};
   rendering::InstanceResolver instance_resolver{*graphics_device, render_instance_registry};
   rendering::SceneRenderer scene_renderer{
-    *graphics_device, rt_pool, texture_resolver, mesh_resolver, material_resolver, instance_resolver
+    *graphics_device, rt_pool, texture_resolver, mesh_resolver, material_resolver, instance_resolver,
+    view_state_registry
   };
   AssetManager asset_manager{job_system};
   rendering::ViewList views;
@@ -219,6 +222,7 @@ auto App::Run() -> void {
       data_->render_instance_registry.CollectGarbage(frame.GetDeferredReleaseQueue(), 100uz);
       data_->render_resource_registry.CollectGarbage(frame.GetDeferredReleaseQueue(), 100uz);
       data_->rt_pool.CollectGarbage(frame);
+      data_->view_state_registry.CollectGarbage(frame);
     });
 
     data_->job_system.Submit(data_->render_job);
