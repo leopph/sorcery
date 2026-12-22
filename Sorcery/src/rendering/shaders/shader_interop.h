@@ -190,25 +190,50 @@ struct ShaderPerInstanceConstants {
 };
 
 
-struct DepthOnlyDrawParams {
+struct MeshPerDispatch {
+  uint mtl_buf_cbv;
   uint meshlet_count;
   uint meshlet_offset;
   uint base_vertex;
-  uint mtl_idx;
+};
 
-  uint pos_buf_idx;
-  uint uv_buf_idx;
-  uint vertex_idx_buf_idx;
-  uint prim_idx_buf_idx;
 
-  uint meshlet_buf_idx;
-  uint cull_data_buf_idx;
+struct MeshPerInstance {
+  uint pos_buf_srv;
+  uint norm_buf_srv;
+  uint tan_buf_srv;
+  uint uv_buf_srv;
+
+  uint prev_frame_pos_buf_srv;
+  uint vertex_idx_buf_srv;
+  uint prim_idx_buf_srv;
+  uint meshlet_buf_srv;
+
+  uint cull_data_buf_srv;
   BOOL idx32;
-  uint samp_idx;
+  uint per_inst_cbv;
+  uint pad;
+};
 
+
+struct MeshPerView {
+  uint per_view_cbv;
+};
+
+
+struct MeshDrawParams {
+  MeshPerDispatch dispatch;
+  MeshPerInstance instance;
+  MeshPerView view;
+};
+
+
+struct DepthOnlyDrawParams {
+  MeshDrawParams mesh;
+
+  uint samp_idx;
   uint rt_idx;
-  uint per_inst_cb_idx;
-  uint per_view_cb_idx;
+  float2 pad;
 };
 
 
@@ -226,32 +251,15 @@ struct GizmoDrawParams {
 
 
 struct GBufferDrawParams {
-  uint meshlet_count;
-  uint meshlet_offset;
-  uint base_vertex;
-  uint mtl_idx;
-
-  uint pos_buf_idx;
-  uint norm_buf_idx;
-  uint tan_buf_idx;
-  uint uv_buf_idx;
-
-  uint vertex_idx_buf_idx;
-  uint prim_idx_buf_idx;
-  uint meshlet_buf_idx;
-  BOOL idx32;
+  MeshDrawParams mesh;
 
   uint mtl_samp_idx;
-  uint per_inst_cb_idx;
-  uint cull_data_buf_idx;
-  uint per_view_cb_idx;
-
-  uint prev_frame_pos_buf_idx;
   float jitter_x;
   float jitter_y;
   float prev_jitter_x;
 
   float prev_jitter_y;
+  float3 pad;
 };
 
 
@@ -293,10 +301,6 @@ struct PostProcessDrawParams {
 
 
 struct SkyboxDrawParams {
-  uint pos_buf_idx;
-  uint vertex_idx_buf_idx;
-  uint prim_idx_buf_idx;
-  uint meshlet_buf_idx;
   uint per_frame_cb_idx;
   uint per_view_cb_idx;
   uint cubemap_idx;
@@ -379,31 +383,17 @@ struct TaaResolveDrawParams {
 
 
 struct IrradianceDrawParams {
-  row_major float4x4 view_proj_mtx;
-
-  uint rt_idx;
-  uint meshlet_buf_idx;
-  uint vertex_idx_buf_idx;
-  uint prim_idx_buf_idx;
-
-  uint pos_buf_idx;
   uint environment_map_idx;
   uint bi_clamp_samp_idx;
+  uint2 pad;
 };
 
 
 struct EnvmapPrefilterDrawParams {
-  row_major float4x4 view_proj_mtx;
-
-  uint rt_idx;
   float roughness;
-  uint meshlet_buf_idx;
-  uint vertex_idx_buf_idx;
-
-  uint prim_idx_buf_idx;
-  uint pos_buf_idx;
   uint env_map_idx;
   uint tri_clamp_samp_idx;
+  uint pad;
 };
 
 #ifdef __cplusplus

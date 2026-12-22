@@ -162,10 +162,6 @@ auto CameraSetup::Prepare(
 
     out.emplace_back(render_view, history_view_proj_mtx, jitter_ndc, history_jitter_ndc, view.rt.get(), taa_history_rt,
       history_valid);
-
-    if (history) {
-      history->last_used_frame = frame.GetNumber();
-    }
   }
 }
 }

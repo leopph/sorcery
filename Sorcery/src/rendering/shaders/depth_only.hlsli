@@ -24,16 +24,17 @@ struct PrimitiveAttributes {
 
 class VertexProcessor {
   static VertexAttributes GetVertexAttributes(uint const vertex_idx) {
-    StructuredBuffer<float4> const positions = ResourceDescriptorHeap[g_params.pos_buf_idx];
+    StructuredBuffer<float4> const positions = ResourceDescriptorHeap[g_params.mesh.instance.pos_buf_srv];
     float4 const pos_os = positions[vertex_idx];
 
-    const ConstantBuffer<ShaderPerInstanceConstants> per_inst_cb = ResourceDescriptorHeap[g_params.per_inst_cb_idx];
+    const ConstantBuffer<ShaderPerInstanceConstants> per_inst_cb = ResourceDescriptorHeap[g_params.mesh.instance.
+      per_inst_cbv];
     float4 const pos_ws = mul(pos_os, per_inst_cb.modelMtx);
 
-    const ConstantBuffer<ShaderPerViewConstants> per_view_cb = ResourceDescriptorHeap[g_params.per_view_cb_idx];
+    const ConstantBuffer<ShaderPerViewConstants> per_view_cb = ResourceDescriptorHeap[g_params.mesh.view.per_view_cbv];
     float4 const pos_cs = mul(pos_ws, per_view_cb.viewProjMtx);
 
-    StructuredBuffer<float2> const uvs = ResourceDescriptorHeap[g_params.uv_buf_idx];
+    StructuredBuffer<float2> const uvs = ResourceDescriptorHeap[g_params.mesh.instance.uv_buf_srv];
     float2 const uv = uvs[vertex_idx];
 
     VertexAttributes ret;
@@ -55,8 +56,8 @@ class PrimitiveProcessor {
 
 [numthreads(AS_THREAD_GROUP_SIZE, 1, 1)]
 void AsMain(uint const dtid : SV_DispatchThreadID) {
-  AmpShaderCore(dtid, g_params.meshlet_offset, g_params.meshlet_count, g_params.cull_data_buf_idx,
-    g_params.per_inst_cb_idx, g_params.per_view_cb_idx);
+  AmpShaderCore(dtid, g_params.mesh.dispatch.meshlet_offset, g_params.mesh.dispatch.meshlet_count,
+    g_params.mesh.instance.cull_data_buf_srv, g_params.mesh.instance.per_inst_cbv, g_params.mesh.view.per_view_cbv);
 }
 
 
@@ -68,15 +69,16 @@ void MsMain(uint const gid : SV_GroupID,
             out vertices VertexAttributes out_vertices[MESHLET_MAX_VERTS],
             out primitives PrimitiveAttributes out_primitives[MESHLET_MAX_PRIMS],
             out indices uint3 out_indices[MESHLET_MAX_PRIMS]) {
-  MeshShaderCore<VertexProcessor, PrimitiveProcessor>(gtid, payload.GetMeshletIndex(gid) + g_params.meshlet_offset,
-    g_params.base_vertex, g_params.idx32, GetResource(g_params.meshlet_buf_idx),
-    GetResource(g_params.vertex_idx_buf_idx), GetResource(g_params.prim_idx_buf_idx), out_vertices, out_primitives,
-    out_indices);
+  MeshShaderCore<VertexProcessor, PrimitiveProcessor>(gtid,
+    payload.GetMeshletIndex(gid) + g_params.mesh.dispatch.meshlet_offset,
+    g_params.mesh.dispatch.base_vertex, g_params.mesh.instance.idx32,
+    GetResource(g_params.mesh.instance.meshlet_buf_srv), GetResource(g_params.mesh.instance.vertex_idx_buf_srv),
+    GetResource(g_params.mesh.instance.prim_idx_buf_srv), out_vertices, out_primitives, out_indices);
 }
 
 
 void PsMain(VertexAttributes const ps_in) {
-  const ConstantBuffer<ShaderMaterial> mtl = ResourceDescriptorHeap[g_params.mtl_idx];
+  const ConstantBuffer<ShaderMaterial> mtl = ResourceDescriptorHeap[g_params.mesh.dispatch.mtl_buf_cbv];
 
   if (mtl.blend_mode != BLEND_MODE_ALPHA_CLIP) {
     return;

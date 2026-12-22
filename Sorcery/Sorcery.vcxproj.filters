@@ -772,10 +772,11 @@
     <None Include="include\sorcery\not_null.inl">
       <Filter>Header Files</Filter>
     </None>
+    <None Include="src\rendering\shaders\cube_faces.hlsli" />
   </ItemGroup>
   <ItemGroup>
     <FxCompile Include="src\rendering\shaders\post_process_ps.hlsl" />
-    <FxCompile Include="src\rendering\shaders\skybox_ms.hlsl" />
+    <FxCompile Include="src\rendering\shaders\skybox_vs.hlsl" />
     <FxCompile Include="src\rendering\shaders\skybox_ps.hlsl" />
     <FxCompile Include="src\rendering\shaders\depth_only_ms.hlsl" />
     <FxCompile Include="src\rendering\shaders\post_process_vs.hlsl" />
@@ -798,10 +799,10 @@
     <FxCompile Include="src\rendering\shaders\taa_resolve_ps.hlsl" />
     <FxCompile Include="src\rendering\shaders\gbuffer_velocity_as.hlsl" />
     <FxCompile Include="src\rendering\shaders\depth_only_as.hlsl" />
-    <FxCompile Include="src\rendering\shaders\irradiance_ms.hlsl" />
+    <FxCompile Include="src\rendering\shaders\irradiance_vs.hlsl" />
     <FxCompile Include="src\rendering\shaders\irradiance_ps.hlsl" />
     <FxCompile Include="src\rendering\shaders\envmap_prefilter_ps.hlsl" />
-    <FxCompile Include="src\rendering\shaders\envmap_prefilter_ms.hlsl" />
+    <FxCompile Include="src\rendering\shaders\envmap_prefilter_vs.hlsl" />
     <FxCompile Include="src\rendering\shaders\brdf_integration_vs.hlsl" />
     <FxCompile Include="src\rendering\shaders\brdf_integration_ps.hlsl" />
   </ItemGroup>

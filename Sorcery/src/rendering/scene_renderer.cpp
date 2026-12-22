@@ -39,22 +39,20 @@
 #include "rendering/shaders/generated/Debug/depth_only_ms.h"
 #include "rendering/shaders/generated/Debug/depth_only_ps.h"
 #include "rendering/shaders/generated/Debug/depth_resolve_cs.h"
-#include "rendering/shaders/generated/Debug/envmap_prefilter_ms.h"
 #include "rendering/shaders/generated/Debug/envmap_prefilter_ps.h"
+#include "rendering/shaders/generated/Debug/envmap_prefilter_vs.h"
 #include "rendering/shaders/generated/Debug/gbuffer_velocity_as.h"
 #include "rendering/shaders/generated/Debug/gbuffer_velocity_ms.h"
 #include "rendering/shaders/generated/Debug/gbuffer_velocity_ps.h"
 #include "rendering/shaders/generated/Debug/gizmos_line_vs.h"
 #include "rendering/shaders/generated/Debug/gizmos_ps.h"
-#include "rendering/shaders/generated/Debug/irradiance_ms.h"
 #include "rendering/shaders/generated/Debug/irradiance_ps.h"
+#include "rendering/shaders/generated/Debug/irradiance_vs.h"
 #include "rendering/shaders/generated/Debug/post_process_ps.h"
 #include "rendering/shaders/generated/Debug/post_process_vs.h"
-#include "rendering/shaders/generated/Debug/skybox_ms.h"
 #include "rendering/shaders/generated/Debug/skybox_ps.h"
+#include "rendering/shaders/generated/Debug/skybox_vs.h"
 #else
-#include "rendering/shaders/generated/Release//envmap_prefilter_ms.h"
-#include "rendering/shaders/generated/Release//envmap_prefilter_ps.h"
 #include "rendering/shaders/generated/Release/brdf_integration_ps.h"
 #include "rendering/shaders/generated/Release/brdf_integration_vs.h"
 #include "rendering/shaders/generated/Release/deferred_lighting_ps.h"
@@ -63,17 +61,19 @@
 #include "rendering/shaders/generated/Release/depth_only_ms.h"
 #include "rendering/shaders/generated/Release/depth_only_ps.h"
 #include "rendering/shaders/generated/Release/depth_resolve_cs.h"
+#include "rendering/shaders/generated/Release//envmap_prefilter_ps.h"
+#include "rendering/shaders/generated/Release//envmap_prefilter_vs.h"
 #include "rendering/shaders/generated/Release/gbuffer_velocity_as.h"
 #include "rendering/shaders/generated/Release/gbuffer_velocity_ms.h"
 #include "rendering/shaders/generated/Release/gbuffer_velocity_ps.h"
 #include "rendering/shaders/generated/Release/gizmos_line_vs.h"
 #include "rendering/shaders/generated/Release/gizmos_ps.h"
-#include "rendering/shaders/generated/Release/irradiance_ms.h"
 #include "rendering/shaders/generated/Release/irradiance_ps.h"
+#include "rendering/shaders/generated/Release/irradiance_vs.h"
 #include "rendering/shaders/generated/Release/post_process_ps.h"
 #include "rendering/shaders/generated/Release/post_process_vs.h"
-#include "rendering/shaders/generated/Release/skybox_ms.h"
 #include "rendering/shaders/generated/Release/skybox_ps.h"
+#include "rendering/shaders/generated/Release/skybox_vs.h"
 #endif
 
 
@@ -206,7 +206,6 @@ SceneRenderer::SceneRenderer(
   device_{&device},
   rt_pool_{&rt_pool},
   tex_resolver_{&tex_resolver},
-  mesh_resolver_{&mesh_resolver},
   skinning_extractor_{instance_resolver, mesh_resolver},
   mesh_extractor_{instance_resolver, mesh_resolver, mtl_resolver},
   camera_setup_{device, view_state_registry},
@@ -336,25 +335,17 @@ SceneRenderer::SceneRenderer(
 
 
   irradiance_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
+    .vs = CD3DX12_SHADER_BYTECODE{&g_irradiance_vs_bytes, ARRAYSIZE(g_irradiance_vs_bytes)},
     .ps = CD3DX12_SHADER_BYTECODE{&g_irradiance_ps_bytes, ARRAYSIZE(g_irradiance_ps_bytes)},
-    .ms = CD3DX12_SHADER_BYTECODE{&g_irradiance_ms_bytes, ARRAYSIZE(g_irradiance_ms_bytes)},
-    .depth_stencil_state = kDepthStencilDisabled, .rasterizer_state = CD3DX12_RASTERIZER_DESC{
-      D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_FRONT, FALSE, D3D12_DEFAULT_DEPTH_BIAS, D3D12_DEFAULT_DEPTH_BIAS_CLAMP,
-      D3D12_DEFAULT_SLOPE_SCALED_DEPTH_BIAS, TRUE, TRUE, FALSE, 0, {}
-    },
-    .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
+    .depth_stencil_state = kDepthStencilDisabled, .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
       D3D12_RT_FORMAT_ARRAY{.RTFormats = {kIrradianceMapFormat}, .NumRenderTargets = 1}
     },
   }, sizeof(IrradianceDrawParams) / 4);
 
   envmap_prefilter_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
+    .vs = CD3DX12_SHADER_BYTECODE{&g_envmap_prefilter_vs_bytes, ARRAYSIZE(g_envmap_prefilter_vs_bytes)},
     .ps = CD3DX12_SHADER_BYTECODE{&g_envmap_prefilter_ps_bytes, ARRAYSIZE(g_envmap_prefilter_ps_bytes)},
-    .ms = CD3DX12_SHADER_BYTECODE{&g_envmap_prefilter_ms_bytes, ARRAYSIZE(g_envmap_prefilter_ms_bytes)},
-    .depth_stencil_state = kDepthStencilDisabled, .rasterizer_state = CD3DX12_RASTERIZER_DESC{
-      D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_FRONT, FALSE, D3D12_DEFAULT_DEPTH_BIAS, D3D12_DEFAULT_DEPTH_BIAS_CLAMP,
-      D3D12_DEFAULT_SLOPE_SCALED_DEPTH_BIAS, TRUE, TRUE, FALSE, 0, {}
-    },
-    .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
+    .depth_stencil_state = kDepthStencilDisabled, .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
       D3D12_RT_FORMAT_ARRAY{.RTFormats = {kPrefilteredEnvMapFormat}, .NumRenderTargets = 1}
     },
   }, sizeof(EnvmapPrefilterDrawParams) / 4);
@@ -394,11 +385,6 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
       light->GetShadowDepthBias(), light->GetShadowExtension(),
       light->GetEntity()->GetTransform().CalculateLocalToWorldMatrixWithoutScale());
   }
-
-  // Add the default cube mesh to the packet. Used for a couple of passes conditionally.
-
-  auto const cube_mesh = App::Instance().GetAssetManager().GetCubeMesh().Get();
-  packet.cube_mesh = &mesh_resolver_->Resolve(*cube_mesh, frame.GetUploadArena(), frame.GetDeferredReleaseQueue(), cmd);
 
   mesh_extractor_.Extract(render_world, frame, cmd, packet.mesh_instances);
   skinning_extractor_.Extract(render_world, frame, cmd, packet.skinning_instances);
@@ -684,14 +670,15 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
   skinning_pass_.Record(prepass_cmd, frame, frame_packet.skinning_instances);
 
   if (frame_packet.draw_irradiance_map) {
-    auto const& irradiance_map_desc{frame_packet.irradiance_map->GetDesc()};
+    auto const& irradiance_map_desc = frame_packet.irradiance_map->GetDesc();
 
-    CD3DX12_VIEWPORT const irradiance_viewport{
+    auto const irradiance_viewport = CD3DX12_VIEWPORT{
       0.0F, 0.0F, static_cast<FLOAT>(irradiance_map_desc.width), static_cast<FLOAT>(irradiance_map_desc.height)
     };
 
-    D3D12_RECT const irradiance_scissor{
-      0, 0, static_cast<LONG>(irradiance_map_desc.width), static_cast<LONG>(irradiance_map_desc.height)
+    auto const irradiance_scissor = D3D12_RECT{
+      .left = 0, .top = 0, .right = static_cast<LONG>(irradiance_map_desc.width),
+      .bottom = static_cast<LONG>(irradiance_map_desc.height)
     };
 
     prepass_cmd.SetPipelineState(*irradiance_pso_);
@@ -701,84 +688,50 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     prepass_cmd.SetScissorRects(std::span{&irradiance_scissor, 1});
     prepass_cmd.ClearRenderTarget(*frame_packet.irradiance_map, std::array{0.F, 0.F, 0.F, 1.F}, {});
 
-    prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, meshlet_buf_idx),
-      *frame_packet.cube_mesh->GetMeshletBuffer());
-    prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, vertex_idx_buf_idx),
-      *frame_packet.cube_mesh->GetVertexIndexBuffer());
-    prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, prim_idx_buf_idx),
-      *frame_packet.cube_mesh->GetPrimitiveIndexBuffer());
-    prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, pos_buf_idx),
-      *frame_packet.cube_mesh->GetPositionBuffer());
-    prepass_cmd.SetShaderResource(WAND_PARAM(IrradianceDrawParams, environment_map_idx),
-      *frame_packet.skybox_cubemap);
-    prepass_cmd.SetPipelineParameter(WAND_PARAM(IrradianceDrawParams, bi_clamp_samp_idx),
-      samp_bi_clamp_.Get());
+    prepass_cmd.SetPipelineParameter(wand::ParamField<IrradianceDrawParams>{}, {
+      .environment_map_idx = prepass_cmd.ReferenceShaderResource(*frame_packet.skybox_cubemap),
+      .bi_clamp_samp_idx = samp_bi_clamp_.Get(),
+      .pad = {}
+    });
 
-    auto const view_matrices{MakeCubeFaceViewMatrices(Vector3::Zero())};
-    auto const proj_mtx{TransformProjectionMatrixForRendering(Matrix4::PerspectiveFov(ToRadians(90), 1, .1F, 10.F))};
-
-    for (auto i{0U}; i < 6U; i++) {
-      prepass_cmd.SetPipelineParameter(WAND_PARAM(IrradianceDrawParams, rt_idx), i);
-      auto const view_proj_mtx{view_matrices[i] * proj_mtx};
-      prepass_cmd.SetPipelineParameter(WAND_PARAM(IrradianceDrawParams, view_proj_mtx), view_proj_mtx);
-
-      DrawSubmesh(1, 0, 0, {}, {}, {}, prepass_cmd);
-    }
-
+    prepass_cmd.DrawInstanced(3, 6, 0, 0);
     prepass_cmd.Seal(*frame_packet.irradiance_map);
   }
 
   if (frame_packet.draw_prefiltered_env_map) {
     prepass_cmd.SetPipelineState(*envmap_prefilter_pso_);
     prepass_cmd.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, meshlet_buf_idx),
-      *frame_packet.cube_mesh->GetMeshletBuffer());
-    prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, vertex_idx_buf_idx),
-      *frame_packet.cube_mesh->GetVertexIndexBuffer());
-    prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, prim_idx_buf_idx),
-      *frame_packet.cube_mesh->GetPrimitiveIndexBuffer());
-    prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, pos_buf_idx),
-      *frame_packet.cube_mesh->GetPositionBuffer());
-    prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, env_map_idx),
-      *frame_packet.skybox_cubemap);
-    prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, tri_clamp_samp_idx),
-      samp_tri_clamp_.Get());
 
-    auto const& envmap_desc{frame_packet.prefiltered_env_map->GetDesc()};
-    auto const mip_count{wand::GetActualMipLevels(envmap_desc)};
+    prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, env_map_idx), *frame_packet.skybox_cubemap);
+    prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, tri_clamp_samp_idx), samp_tri_clamp_.Get());
 
-    for (UINT16 mip{0}; mip < mip_count; mip++) {
-      auto const mip_scale{std::pow(0.5, mip)};
-      auto const mip_width{static_cast<UINT>(envmap_desc.width * mip_scale)};
-      auto const mip_height{static_cast<UINT>(envmap_desc.height * mip_scale)};
+    auto const& envmap_desc = frame_packet.prefiltered_env_map->GetDesc();
+    auto const mip_count = wand::GetActualMipLevels(envmap_desc);
 
-      CD3DX12_VIEWPORT const envmap_viewport{
+    for (auto mip = 0uz; mip < mip_count; ++mip) {
+      auto const mip_scale = std::pow(0.5, mip);
+      auto const mip_width = static_cast<UINT>(envmap_desc.width * mip_scale);
+      auto const mip_height = static_cast<UINT>(envmap_desc.height * mip_scale);
+
+      auto const envmap_viewport = CD3DX12_VIEWPORT{
         0.0F, 0.0F, static_cast<FLOAT>(mip_width), static_cast<FLOAT>(mip_height)
       };
 
-      D3D12_RECT const envmap_scissor{
-        0, 0, static_cast<LONG>(mip_width), static_cast<LONG>(mip_height)
+      auto const envmap_scissor = D3D12_RECT{
+        .left = 0, .top = 0, .right = static_cast<LONG>(mip_width), .bottom = static_cast<LONG>(mip_height)
       };
 
       prepass_cmd.SetViewports(std::span{static_cast<D3D12_VIEWPORT const*>(&envmap_viewport), 1});
       prepass_cmd.SetScissorRects(std::span{&envmap_scissor, 1});
-      prepass_cmd.SetRenderTargets(std::array{frame_packet.prefiltered_env_map.get()}, nullptr, mip);
-      prepass_cmd.ClearRenderTarget(*frame_packet.prefiltered_env_map, std::array{0.F, 0.F, 0.F, 1.F}, {}, mip);
+      prepass_cmd.SetRenderTargets(std::array{frame_packet.prefiltered_env_map.get()}, nullptr,
+        static_cast<UINT16>(mip));
+      prepass_cmd.ClearRenderTarget(*frame_packet.prefiltered_env_map, std::array{0.F, 0.F, 0.F, 1.F}, {},
+        static_cast<UINT16>(mip));
 
-      auto const roughness{static_cast<float>(mip) / static_cast<float>(mip_count - 1)};
-      prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, roughness),
-        roughness);
+      auto const roughness = static_cast<float>(mip) / static_cast<float>(mip_count - 1);
+      prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, roughness), roughness);
 
-      auto const view_matrices{MakeCubeFaceViewMatrices(Vector3::Zero())};
-      auto const proj_mtx{TransformProjectionMatrixForRendering(Matrix4::PerspectiveFov(ToRadians(90), 1, .1F, 10.F))};
-
-      for (auto i{0U}; i < 6U; i++) {
-        prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, rt_idx), i);
-        auto const view_proj_mtx{view_matrices[i] * proj_mtx};
-        prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, view_proj_mtx), view_proj_mtx);
-
-        DrawSubmesh(1, 0, 0, {}, {}, {}, prepass_cmd);
-      }
+      prepass_cmd.DrawInstanced(3, 6, 0, 0);
     }
 
     prepass_cmd.Seal(*frame_packet.prefiltered_env_map);
@@ -912,7 +865,6 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     cam_cmd.ClearDepthStencil(*depth_rt->GetDepthStencilTex(), D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR_VALUE, 0, {});
 
     cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, mtl_samp_idx), samp_af16_wrap_.Get());
-    cam_cmd.SetConstantBuffer(WAND_PARAM(GBufferDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
     cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, jitter_x),
       prepared_cam.jitter_ndc[0]);
     cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, jitter_y),
@@ -922,41 +874,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, prev_jitter_y),
       prepared_cam.prev_jitter_ndc[1]);
 
-    for (auto const& inst : frame_packet.mesh_instances) {
-      auto& per_inst_cb = AcquirePerInstanceConstantBuffer(frame_idx);
-      SetPerInstanceConstants(per_inst_cb, inst.local_to_world_mtx, prepared_cam.view.view_mtx,
-        prepared_cam.view.proj_mtx, inst.prev_local_to_world_mtx, inst.max_abs_scaling, inst.disable_meshlet_culling);
-
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, pos_buf_idx), *inst.streams.pos);
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, norm_buf_idx), *inst.streams.norm);
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, tan_buf_idx), *inst.streams.tan);
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, uv_buf_idx), *inst.mesh->GetUvBuffer());
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, vertex_idx_buf_idx), *inst.mesh->GetVertexIndexBuffer());
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, prim_idx_buf_idx), *inst.mesh->GetPrimitiveIndexBuffer());
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, meshlet_buf_idx), *inst.mesh->GetMeshletBuffer());
-      cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, cull_data_buf_idx), *inst.mesh->GetCullDataBuffer());
-      cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, idx32), inst.mesh->Has32BitIndices());
-
-      if (inst.streams.prev_pos) {
-        cam_cmd.SetShaderResource(WAND_PARAM(GBufferDrawParams, prev_frame_pos_buf_idx), *inst.streams.prev_pos);
-      } else {
-        cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, prev_frame_pos_buf_idx), INVALID_RES_IDX);
-      }
-
-      cam_cmd.SetConstantBuffer(WAND_PARAM(GBufferDrawParams, per_inst_cb_idx), *per_inst_cb.GetBufferView());
-
-      for (auto const& sm : inst.mesh->GetSubmeshes()) {
-        if (sm.mtl_idx >= inst.materials.size() || !inst.materials[sm.mtl_idx]) {
-          continue;
-        }
-
-        auto const& mtl = *inst.materials[sm.mtl_idx];
-        cam_cmd.SetConstantBuffer(WAND_PARAM(GBufferDrawParams, mtl_idx), *mtl.GetBufferView());
-
-        DrawSubmesh(sm, WAND_PARAM(GBufferDrawParams, meshlet_count), WAND_PARAM(GBufferDrawParams, meshlet_offset),
-          WAND_PARAM(GBufferDrawParams, base_vertex), cam_cmd);
-      }
-    }
+    DrawMeshes(frame_packet.mesh_instances, prepared_cam.view, *view_ctx.per_view_cb, frame_idx, cam_cmd);
 
     // Duplicate depth texture so that we can sample it and use it for depth test at the same time.
     // This is only a workaround, the ideal would be to transition the depth texture to a simultaneous
@@ -1081,17 +999,13 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
       }, depth_rt->GetDepthStencilTex().get());
 
       cam_cmd.SetPipelineParameter(wand::ParamField<SkyboxDrawParams>{}, {
-        .pos_buf_idx = cam_cmd.ReferenceShaderResource(*frame_packet.cube_mesh->GetPositionBuffer()),
-        .vertex_idx_buf_idx = cam_cmd.ReferenceShaderResource(*frame_packet.cube_mesh->GetVertexIndexBuffer()),
-        .prim_idx_buf_idx = cam_cmd.ReferenceShaderResource(*frame_packet.cube_mesh->GetPrimitiveIndexBuffer()),
-        .meshlet_buf_idx = cam_cmd.ReferenceShaderResource(*frame_packet.cube_mesh->GetMeshletBuffer()),
         .per_frame_cb_idx = cam_cmd.ReferenceConstantBuffer(*view_ctx.per_frame_cb),
         .per_view_cb_idx = cam_cmd.ReferenceConstantBuffer(*view_ctx.per_view_cb),
         .cubemap_idx = cam_cmd.ReferenceShaderResource(*frame_packet.skybox_cubemap),
         .samp_idx = samp_af16_clamp_.Get()
       });
 
-      DrawSubmesh(1, 0, 0, {}, {}, {}, cam_cmd);
+      cam_cmd.DrawInstanced(3, 1, 0, 0);
     }
 
     // TAA
@@ -1900,7 +1814,7 @@ auto SceneRenderer::RecordDirectionalShadows(
 
   auto const shadow_views = views.subspan(shadows.first_view, shadows.view_count);
   for (auto i = 0u; i < static_cast<std::uint32_t>(shadow_views.size()); ++i) {
-    RecordDepthOnlyPass(frame_packet, frame, shadow_views[i], i, cmd);
+    RecordDepthOnlyPass(frame_packet, shadow_views[i], frame.GetIndex(), i, cmd);
   }
 }
 
@@ -1920,7 +1834,7 @@ auto SceneRenderer::RecordPositionalShadows(
   for (auto const& shadow : shadows) {
     for (auto shadow_idx = 0u; shadow_idx < 6; shadow_idx++) {
       if ((shadow.allocated_mask & (1 << shadow_idx)) != 0) {
-        RecordDepthOnlyPass(frame_packet, frame, views[shadow.view_indices[shadow_idx]], 0, cmd);
+        RecordDepthOnlyPass(frame_packet, views[shadow.view_indices[shadow_idx]], frame.GetIndex(), 0, cmd);
       }
     }
   }
@@ -2009,14 +1923,9 @@ auto SceneRenderer::RecreateColorTargetPipelines(DeferredReleaseQueue& release_q
 
   release_queue.Release(skybox_pso_);
   skybox_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
+    .vs = CD3DX12_SHADER_BYTECODE{&g_skybox_vs_bytes, ARRAYSIZE(g_skybox_vs_bytes)},
     .ps = CD3DX12_SHADER_BYTECODE{&g_skybox_ps_bytes, ARRAYSIZE(g_skybox_ps_bytes)},
-    .ms = CD3DX12_SHADER_BYTECODE{&g_skybox_ms_bytes, ARRAYSIZE(g_skybox_ms_bytes)},
-    .depth_stencil_state = kDepthStencilWrite, .ds_format = kDepthFormat,
-    .rasterizer_state = CD3DX12_RASTERIZER_DESC{
-      D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_FRONT, FALSE, D3D12_DEFAULT_DEPTH_BIAS, D3D12_DEFAULT_DEPTH_BIAS_CLAMP,
-      D3D12_DEFAULT_SLOPE_SCALED_DEPTH_BIAS, TRUE, TRUE, FALSE, 0, {}
-    },
-    .rt_formats = color_format
+    .depth_stencil_state = kDepthStencilWrite, .ds_format = kDepthFormat, .rt_formats = color_format
   }, sizeof(SkyboxDrawParams) / 4);
 
   pso_color_format_ = color_buffer_format;
@@ -2116,91 +2025,88 @@ auto SceneRenderer::RecordGpuInitWork(RenderFrame& frame) const -> void {
 }
 
 
-auto SceneRenderer::RecordDepthOnlyPass(ExtractedFrame const& frame_packet, RenderFrame const& frame,
-                                        RenderView const& view, std::uint32_t const rt_idx,
-                                        wand::CommandList& cmd) -> void {
-  cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, rt_idx), rt_idx);
+auto SceneRenderer::RecordDepthOnlyPass(
+  ExtractedFrame const& frame_packet,
+  RenderView const& view,
+  std::uint32_t const frame_idx,
+  std::uint32_t const rt_idx,
+  wand::CommandList& cmd
+) -> void {
+  auto& per_view_cb = AcquirePerViewConstantBuffer(frame_idx);
+  SetPerViewConstants(per_view_cb, view, {}, static_cast<int>(view.viewport.Width),
+    static_cast<int>(view.viewport.Height));
 
   cmd.SetViewports(std::span{&view.viewport, 1});
   cmd.SetScissorRects(std::span{&view.scissor, 1});
 
-  auto& per_view_cb{AcquirePerViewConstantBuffer(frame.GetIndex())};
-  SetPerViewConstants(per_view_cb, view, {}, static_cast<int>(view.viewport.Width),
-    static_cast<int>(view.viewport.Height));
-  cmd.SetConstantBuffer(WAND_PARAM(DepthOnlyDrawParams, per_view_cb_idx), *per_view_cb.GetBufferView());
+  cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, rt_idx), rt_idx);
+  DrawMeshes(frame_packet.mesh_instances, view, *per_view_cb.GetBufferView(), frame_idx, cmd);
+}
 
-  for (auto const& inst : frame_packet.mesh_instances) {
-    auto& per_inst_cb = AcquirePerInstanceConstantBuffer(frame.GetIndex());
-    SetPerInstanceConstants(per_inst_cb, inst.local_to_world_mtx, view.view_mtx, view.proj_mtx, {},
-      inst.max_abs_scaling, inst.disable_meshlet_culling);
 
-    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, pos_buf_idx), *inst.streams.pos);
-    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, uv_buf_idx), *inst.mesh->GetUvBuffer());
-    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, vertex_idx_buf_idx), *inst.mesh->GetVertexIndexBuffer());
-    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, prim_idx_buf_idx), *inst.mesh->GetPrimitiveIndexBuffer());
-    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, meshlet_buf_idx), *inst.mesh->GetMeshletBuffer());
-    cmd.SetShaderResource(WAND_PARAM(DepthOnlyDrawParams, cull_data_buf_idx), *inst.mesh->GetCullDataBuffer());
-    cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, idx32), inst.mesh->Has32BitIndices());
+auto SceneRenderer::DrawMeshes(
+  std::span<MeshInstance const> const instances,
+  RenderView const& view,
+  wand::BufferView const& per_view_cb,
+  std::uint32_t const frame_idx,
+  wand::CommandList& cmd
+) -> void {
+  cmd.SetPipelineParameter(WAND_PARAM(MeshDrawParams, view), {
+    .per_view_cbv = cmd.ReferenceConstantBuffer(per_view_cb)
+  });
 
-    cmd.SetConstantBuffer(WAND_PARAM(DepthOnlyDrawParams, per_inst_cb_idx), *per_inst_cb.GetBufferView());
+  for (auto const& inst : instances) {
+    auto& per_inst_cb = AcquirePerInstanceConstantBuffer(frame_idx);
+    SetPerInstanceConstants(per_inst_cb, inst.local_to_world_mtx, view.view_mtx, view.proj_mtx,
+      inst.prev_local_to_world_mtx, inst.max_abs_scaling, inst.disable_meshlet_culling);
+
+    cmd.SetPipelineParameter(WAND_PARAM(MeshDrawParams, instance), {
+      .pos_buf_srv = cmd.ReferenceShaderResource(*inst.streams.pos),
+      .norm_buf_srv = cmd.ReferenceShaderResource(*inst.streams.norm),
+      .tan_buf_srv = cmd.ReferenceShaderResource(*inst.streams.tan),
+      .uv_buf_srv = cmd.ReferenceShaderResource(*inst.mesh->GetUvBuffer()),
+      .prev_frame_pos_buf_srv = inst.streams.prev_pos
+                                  ? cmd.ReferenceShaderResource(*inst.streams.prev_pos)
+                                  : INVALID_RES_IDX,
+      .vertex_idx_buf_srv = cmd.ReferenceShaderResource(*inst.mesh->GetVertexIndexBuffer()),
+      .prim_idx_buf_srv = cmd.ReferenceShaderResource(*inst.mesh->GetPrimitiveIndexBuffer()),
+      .meshlet_buf_srv = cmd.ReferenceShaderResource(*inst.mesh->GetMeshletBuffer()),
+      .cull_data_buf_srv = cmd.ReferenceShaderResource(*inst.mesh->GetCullDataBuffer()),
+      .idx32 = inst.mesh->Has32BitIndices(),
+      .per_inst_cbv = cmd.ReferenceConstantBuffer(*per_inst_cb.GetBufferView()),
+      .pad = {}
+    });
 
     for (auto const& sm : inst.mesh->GetSubmeshes()) {
       if (sm.mtl_idx >= inst.materials.size() || !inst.materials[sm.mtl_idx]) {
         continue;
       }
 
-      cmd.SetConstantBuffer(WAND_PARAM(DepthOnlyDrawParams, mtl_idx), *inst.materials[sm.mtl_idx]->GetBufferView());
+      auto constexpr max_dispatch_thread_group_count = 65535u;
+      auto constexpr max_meshlet_count_per_dispatch = AS_THREAD_GROUP_SIZE * max_dispatch_thread_group_count;
 
-      DrawSubmesh(sm, WAND_PARAM(DepthOnlyDrawParams, meshlet_count), WAND_PARAM(DepthOnlyDrawParams, meshlet_offset),
-        WAND_PARAM(DepthOnlyDrawParams, base_vertex), cmd);
+      auto const submesh_meshlet_end = sm.first_meshlet + sm.meshlet_count;
+
+      for (auto meshlet_offset = sm.first_meshlet; meshlet_offset < submesh_meshlet_end;
+           meshlet_offset += max_meshlet_count_per_dispatch) {
+        auto const this_dispatch_meshlet_count = std::min(submesh_meshlet_end - meshlet_offset,
+          max_meshlet_count_per_dispatch);
+
+        auto const this_dispatch_thread_group_count = DivRoundUp<UINT>(this_dispatch_meshlet_count,
+          AS_THREAD_GROUP_SIZE);
+
+        auto const& mtl = *inst.materials[sm.mtl_idx];
+
+        cmd.SetPipelineParameter(WAND_PARAM(MeshDrawParams, dispatch), {
+          .mtl_buf_cbv = cmd.ReferenceConstantBuffer(*mtl.GetBufferView()),
+          .meshlet_count = this_dispatch_meshlet_count,
+          .meshlet_offset = meshlet_offset,
+          .base_vertex = sm.base_vertex,
+        });
+
+        cmd.DispatchMesh(this_dispatch_thread_group_count, 1, 1);
+      }
     }
-  }
-}
-
-
-auto SceneRenderer::DrawSubmesh(RenderSubmesh const& submesh,
-                                std::optional<wand::ParamField<UINT>> const meshlet_count_param_idx,
-                                std::optional<wand::ParamField<UINT>> const meshlet_offset_param_idx,
-                                std::optional<wand::ParamField<UINT>> const base_vertex_param_idx,
-                                wand::CommandList& cmd) -> void {
-  DrawSubmesh(submesh.meshlet_count, submesh.first_meshlet, submesh.base_vertex, meshlet_count_param_idx,
-    meshlet_offset_param_idx, base_vertex_param_idx, cmd);
-}
-
-
-auto SceneRenderer::DrawSubmesh(UINT const submesh_meshlet_count, UINT const submesh_meshlet_offset,
-                                UINT const submesh_base_vertex,
-                                std::optional<wand::ParamField<UINT>> const meshlet_count_param_idx,
-                                std::optional<wand::ParamField<UINT>> const meshlet_offset_param_idx,
-                                std::optional<wand::ParamField<UINT>> const base_vertex_param_idx,
-                                wand::CommandList& cmd) -> void {
-  UINT constexpr max_dispatch_thread_group_count{65535};
-  auto constexpr max_meshlet_count_per_dispatch{AS_THREAD_GROUP_SIZE * max_dispatch_thread_group_count};
-
-  auto const submesh_meshlet_end{submesh_meshlet_offset + submesh_meshlet_count};
-
-  for (auto meshlet_offset{submesh_meshlet_offset};
-       meshlet_offset < submesh_meshlet_end;
-       meshlet_offset += max_meshlet_count_per_dispatch) {
-    auto const this_dispatch_meshlet_count{
-      std::min(submesh_meshlet_end - meshlet_offset, max_meshlet_count_per_dispatch)
-    };
-
-    auto const this_dispatch_thread_group_count{DivRoundUp<UINT>(this_dispatch_meshlet_count, AS_THREAD_GROUP_SIZE)};
-
-    if (meshlet_count_param_idx) {
-      cmd.SetPipelineParameter(*meshlet_count_param_idx, this_dispatch_meshlet_count);
-    }
-
-    if (meshlet_offset_param_idx) {
-      cmd.SetPipelineParameter(*meshlet_offset_param_idx, meshlet_offset);
-    }
-
-    if (base_vertex_param_idx) {
-      cmd.SetPipelineParameter(*base_vertex_param_idx, submesh_base_vertex);
-    }
-
-    cmd.DispatchMesh(this_dispatch_thread_group_count, 1, 1);
   }
 }
 }

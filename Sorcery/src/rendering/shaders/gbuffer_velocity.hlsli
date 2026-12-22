@@ -28,39 +28,41 @@ struct VertexAttributes {
 
 class VertexProcessor {
   static VertexAttributes GetVertexAttributes(uint const vertex_idx) {
-    StructuredBuffer<float4> const positions = ResourceDescriptorHeap[g_params.pos_buf_idx];
+    StructuredBuffer<float4> const positions = ResourceDescriptorHeap[g_params.mesh.instance.pos_buf_srv];
     float4 const pos_os = positions[vertex_idx];
 
     float4 prev_pos_os;
 
-    if (g_params.prev_frame_pos_buf_idx != INVALID_RES_IDX) {
-      StructuredBuffer<float4> const prev_positions = ResourceDescriptorHeap[g_params.prev_frame_pos_buf_idx];
+    if (g_params.mesh.instance.prev_frame_pos_buf_srv != INVALID_RES_IDX) {
+      StructuredBuffer<float4> const prev_positions =
+        ResourceDescriptorHeap[g_params.mesh.instance.prev_frame_pos_buf_srv];
       prev_pos_os = prev_positions[vertex_idx];
     } else {
       prev_pos_os = pos_os;
     }
 
-    const ConstantBuffer<ShaderPerInstanceConstants> per_inst_cb = ResourceDescriptorHeap[g_params.per_inst_cb_idx];
+    const ConstantBuffer<ShaderPerInstanceConstants> per_inst_cb = ResourceDescriptorHeap[g_params.mesh.instance.
+      per_inst_cbv];
     float4 const pos_ws = mul(pos_os, per_inst_cb.modelMtx);
     float4 const prev_pos_ws = mul(prev_pos_os, per_inst_cb.prev_model_mtx);
 
-    const ConstantBuffer<ShaderPerViewConstants> per_view_cb = ResourceDescriptorHeap[g_params.per_view_cb_idx];
+    const ConstantBuffer<ShaderPerViewConstants> per_view_cb = ResourceDescriptorHeap[g_params.mesh.view.per_view_cbv];
     float4 const pos_vs = mul(pos_ws, per_view_cb.viewMtx);
     float4 const pos_cs = mul(pos_ws, per_view_cb.viewProjMtx);
     float4 const prev_pos_cs = mul(prev_pos_ws, per_view_cb.prev_view_proj_mtx);
 
-    StructuredBuffer<float4> const normals = ResourceDescriptorHeap[g_params.norm_buf_idx];
+    StructuredBuffer<float4> const normals = ResourceDescriptorHeap[g_params.mesh.instance.norm_buf_srv];
     float4 const norm_os = normals[vertex_idx];
     float3 const norm_ws = normalize(mul(norm_os.xyz, (float3x3)per_inst_cb.invTranspModelMtx));
 
-    StructuredBuffer<float4> const tangents = ResourceDescriptorHeap[g_params.tan_buf_idx];
+    StructuredBuffer<float4> const tangents = ResourceDescriptorHeap[g_params.mesh.instance.tan_buf_srv];
     float4 const tan_os = tangents[vertex_idx];
     float3 tan_ws = normalize(mul(tan_os.xyz, (float3x3)per_inst_cb.modelMtx));
     tan_ws = normalize(tan_ws - dot(tan_ws, norm_ws) * norm_ws);
     float3 const bitan_ws = cross(norm_ws, tan_ws);
     float3x3 const tbn_mtx_ws = float3x3(tan_ws, bitan_ws, norm_ws);
 
-    StructuredBuffer<float2> const uvs = ResourceDescriptorHeap[g_params.uv_buf_idx];
+    StructuredBuffer<float2> const uvs = ResourceDescriptorHeap[g_params.mesh.instance.uv_buf_srv];
     float2 const uv = uvs[vertex_idx];
 
     VertexAttributes ret;
@@ -80,8 +82,8 @@ class VertexProcessor {
 
 [numthreads(AS_THREAD_GROUP_SIZE, 1, 1)]
 void AsMain(uint const dtid : SV_DispatchThreadID) {
-  AmpShaderCore(dtid, g_params.meshlet_offset, g_params.meshlet_count, g_params.cull_data_buf_idx,
-    g_params.per_inst_cb_idx, g_params.per_view_cb_idx);
+  AmpShaderCore(dtid, g_params.mesh.dispatch.meshlet_offset, g_params.mesh.dispatch.meshlet_count,
+    g_params.mesh.instance.cull_data_buf_srv, g_params.mesh.instance.per_inst_cbv, g_params.mesh.view.per_view_cbv);
 }
 
 
@@ -92,15 +94,16 @@ void MsMain(uint const gid : SV_GroupID,
             in payload CullingPayload payload,
             out vertices VertexAttributes out_vertices[MESHLET_MAX_VERTS],
             out indices uint3 out_indices[MESHLET_MAX_PRIMS]) {
-  MeshShaderCore<VertexProcessor>(gtid, payload.GetMeshletIndex(gid) + g_params.meshlet_offset, g_params.base_vertex,
-    g_params.idx32, GetResource(g_params.meshlet_buf_idx), GetResource(g_params.vertex_idx_buf_idx),
-    GetResource(g_params.prim_idx_buf_idx), out_vertices, out_indices);
+  MeshShaderCore<VertexProcessor>(gtid, payload.GetMeshletIndex(gid) + g_params.mesh.dispatch.meshlet_offset,
+    g_params.mesh.dispatch.base_vertex, g_params.mesh.instance.idx32,
+    GetResource(g_params.mesh.instance.meshlet_buf_srv), GetResource(g_params.mesh.instance.vertex_idx_buf_srv),
+    GetResource(g_params.mesh.instance.prim_idx_buf_srv), out_vertices, out_indices);
 }
 
 
 void PsMain(VertexAttributes const ps_in, out float4 out0 : SV_Target0, out float2 out1 : SV_Target1,
             out float2 out2 : SV_Target2, out float3 out3 : SV_Target3, out float2 out4 : SV_Target4) {
-  const ConstantBuffer<ShaderMaterial> mtl = ResourceDescriptorHeap[g_params.mtl_idx];
+  const ConstantBuffer<ShaderMaterial> mtl = ResourceDescriptorHeap[g_params.mesh.dispatch.mtl_buf_cbv];
   SamplerState const mtl_samp = SamplerDescriptorHeap[g_params.mtl_samp_idx];
 
   float2 const uv = TransformMaterialUv(ps_in.uv, mtl);

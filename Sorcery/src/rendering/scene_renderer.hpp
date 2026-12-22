@@ -32,7 +32,6 @@
 #include "sorcery/Color.hpp"
 #include "sorcery/Math.hpp"
 #include "sorcery/host/rendering/view.hpp"
-#include "sorcery/rendering/Camera.hpp"
 #include "sorcery/rendering/config.hpp"
 #include "sorcery/rendering/render_target.hpp"
 #include "sorcery/scene/LightComponents.hpp"
@@ -147,8 +146,6 @@ private:
     std::vector<std::shared_ptr<RenderTarget>> unique_render_targets;
 
     GizmoDrawData gizmo_data;
-
-    RenderMesh const* cube_mesh;
 
     RenderSettings render_settings;
 
@@ -324,27 +321,17 @@ private:
 
   auto RecordDepthOnlyPass(
     ExtractedFrame const& frame_packet,
-    RenderFrame const& frame,
-    RenderView const& view, std::uint32_t rt_idx, wand::CommandList& cmd
-  ) -> void;
-
-  static
-  auto DrawSubmesh(
-    RenderSubmesh const& submesh,
-    std::optional<wand::ParamField<UINT>> meshlet_count_param_idx,
-    std::optional<wand::ParamField<UINT>> meshlet_offset_param_idx,
-    std::optional<wand::ParamField<UINT>> base_vertex_param_idx,
+    RenderView const& view,
+    std::uint32_t frame_idx,
+    std::uint32_t rt_idx,
     wand::CommandList& cmd
   ) -> void;
 
-  static
-  auto DrawSubmesh(
-    UINT submesh_meshlet_count,
-    UINT submesh_meshlet_offset,
-    UINT submesh_base_vertex,
-    std::optional<wand::ParamField<UINT>> meshlet_count_param_idx,
-    std::optional<wand::ParamField<UINT>> meshlet_offset_param_idx,
-    std::optional<wand::ParamField<UINT>> base_vertex_param_idx,
+  auto DrawMeshes(
+    std::span<MeshInstance const> instances,
+    RenderView const& view,
+    wand::BufferView const& per_view_cb,
+    std::uint32_t frame_idx,
     wand::CommandList& cmd
   ) -> void;
 
@@ -358,7 +345,6 @@ private:
   ObserverPtr<wand::GraphicsDevice> device_;
   ObserverPtr<TemporaryRenderTargetPool> rt_pool_;
   ObserverPtr<TextureResolver> tex_resolver_;
-  ObserverPtr<MeshResolver> mesh_resolver_;
 
   std::array<MappedConstantBuffer<ShaderPerFrameConstants>, kFramesInFlight> per_frame_cbs_{
     MappedConstantBuffer<ShaderPerFrameConstants>{*device_},
