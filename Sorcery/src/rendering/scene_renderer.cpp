@@ -50,8 +50,6 @@
 #include "rendering/shaders/generated/Debug/irradiance_vs.h"
 #include "rendering/shaders/generated/Debug/post_process_ps.h"
 #include "rendering/shaders/generated/Debug/post_process_vs.h"
-#include "rendering/shaders/generated/Debug/skybox_ps.h"
-#include "rendering/shaders/generated/Debug/skybox_vs.h"
 #else
 #include "rendering/shaders/generated/Release/brdf_integration_ps.h"
 #include "rendering/shaders/generated/Release/brdf_integration_vs.h"
@@ -61,8 +59,8 @@
 #include "rendering/shaders/generated/Release/depth_only_ms.h"
 #include "rendering/shaders/generated/Release/depth_only_ps.h"
 #include "rendering/shaders/generated/Release/depth_resolve_cs.h"
-#include "rendering/shaders/generated/Release//envmap_prefilter_ps.h"
-#include "rendering/shaders/generated/Release//envmap_prefilter_vs.h"
+#include "rendering/shaders/generated/Release/envmap_prefilter_ps.h"
+#include "rendering/shaders/generated/Release/envmap_prefilter_vs.h"
 #include "rendering/shaders/generated/Release/gbuffer_velocity_as.h"
 #include "rendering/shaders/generated/Release/gbuffer_velocity_ms.h"
 #include "rendering/shaders/generated/Release/gbuffer_velocity_ps.h"
@@ -72,8 +70,6 @@
 #include "rendering/shaders/generated/Release/irradiance_vs.h"
 #include "rendering/shaders/generated/Release/post_process_ps.h"
 #include "rendering/shaders/generated/Release/post_process_vs.h"
-#include "rendering/shaders/generated/Release/skybox_ps.h"
-#include "rendering/shaders/generated/Release/skybox_vs.h"
 #endif
 
 
@@ -206,13 +202,15 @@ SceneRenderer::SceneRenderer(
   device_{&device},
   rt_pool_{&rt_pool},
   tex_resolver_{&tex_resolver},
+  common_samplers_{device},
   skinning_extractor_{instance_resolver, mesh_resolver},
   mesh_extractor_{instance_resolver, mesh_resolver, mtl_resolver},
   camera_setup_{device, view_state_registry},
   skinning_pass_{device},
-  ssao_pass_{*device_, *rt_pool_},
-  ssr_pass_{*device_, *rt_pool_},
-  taa_pass_{device, rt_pool} {
+  ssao_pass_{device, rt_pool},
+  ssr_pass_{device, rt_pool},
+  taa_pass_{device, rt_pool},
+  skybox_pass_{device} {
   dir_shadow_map_arr_ = std::make_unique<ShadowMapArray>(device_.Get(), kDepthFormat, 4096, MAX_CASCADE_COUNT);
   dir_shadow_map_arr_->GetTex()->SetDebugName(L"Directional Shadow Map Array");
 
@@ -221,47 +219,6 @@ SceneRenderer::SceneRenderer(
 
   CreatePerViewConstantBuffers(1);
   CreatePerInstanceConstantBuffers(100);
-
-  samp_cmp_pcf_ge_ = device_->CreateSampler(D3D12_SAMPLER_DESC{
-    D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-    D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 0, 1, D3D12_COMPARISON_FUNC_GREATER_EQUAL, {},
-    0, 0
-  });
-
-  samp_cmp_pcf_le_ = device_->CreateSampler(D3D12_SAMPLER_DESC{
-    D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-    D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 0, 1, D3D12_COMPARISON_FUNC_LESS_EQUAL, {}, 0, 0
-  });
-
-  samp_af16_clamp_ = device_->CreateSampler(D3D12_SAMPLER_DESC{
-    D3D12_FILTER_ANISOTROPIC, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-    D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 0, 16, D3D12_COMPARISON_FUNC_NEVER, {}, 0, std::numeric_limits<float>::max()
-  });
-
-  samp_tri_clamp_ = device_->CreateSampler(D3D12_SAMPLER_DESC{
-    D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-    D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 0, 1, D3D12_COMPARISON_FUNC_NEVER, {}, 0, std::numeric_limits<float>::max()
-  });
-
-  samp_bi_clamp_ = device_->CreateSampler(D3D12_SAMPLER_DESC{
-    D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-    D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 0, 1, D3D12_COMPARISON_FUNC_NEVER, {}, 0, std::numeric_limits<float>::max()
-  });
-
-  samp_point_clamp_ = device_->CreateSampler(D3D12_SAMPLER_DESC{
-    D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-    D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 0, 1, D3D12_COMPARISON_FUNC_NEVER, {}, 0, std::numeric_limits<float>::max()
-  });
-
-  samp_af16_wrap_ = device_->CreateSampler(D3D12_SAMPLER_DESC{
-    D3D12_FILTER_ANISOTROPIC, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP,
-    D3D12_TEXTURE_ADDRESS_MODE_WRAP, 0, 16, D3D12_COMPARISON_FUNC_NEVER, {}, 0, std::numeric_limits<float>::max()
-  });
-
-  samp_point_wrap_ = device_->CreateSampler(D3D12_SAMPLER_DESC{
-    D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP,
-    D3D12_TEXTURE_ADDRESS_MODE_WRAP, 0, 1, D3D12_COMPARISON_FUNC_NEVER, {}, 0, std::numeric_limits<float>::max()
-  });
 
   white_tex_ = device_->CreateTexture(wand::TextureDesc{
     .dimension = wand::TextureDimension::k2D, .width = 1, .height = 1, .depth_or_array_size = 1, .mip_levels = 1,
@@ -480,6 +437,10 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
     ssr_pass_.PrepareFrame(cmd, frame, packet.render_settings);
   }
 
+  if (packet.skybox_cubemap) {
+    skybox_pass_.PrepareFrame(frame, packet.render_settings);
+  }
+
   // Upload lights
 
   shader_lights_.clear();
@@ -690,7 +651,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     prepass_cmd.SetPipelineParameter(wand::ParamField<IrradianceDrawParams>{}, {
       .environment_map_idx = prepass_cmd.ReferenceShaderResource(*frame_packet.skybox_cubemap),
-      .bi_clamp_samp_idx = samp_bi_clamp_.Get(),
+      .bi_clamp_samp_idx = common_samplers_.bi_clamp.Get(),
       .pad = {}
     });
 
@@ -703,7 +664,8 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     prepass_cmd.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
     prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, env_map_idx), *frame_packet.skybox_cubemap);
-    prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, tri_clamp_samp_idx), samp_tri_clamp_.Get());
+    prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, tri_clamp_samp_idx),
+      common_samplers_.tri_clamp.Get());
 
     auto const& envmap_desc = frame_packet.prefiltered_env_map->GetDesc();
     auto const mip_count = wand::GetActualMipLevels(envmap_desc);
@@ -822,9 +784,6 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     ViewContext const view_ctx{
       .width = transient_rt_width,
       .height = transient_rt_height,
-      .samp_point_clamp = samp_point_clamp_.Get(),
-      .samp_point_wrap = samp_point_wrap_.Get(),
-      .samp_bi_clamp = samp_bi_clamp_.Get(),
       .per_view_cb = MakeObserver(cam_per_view_cb.GetBufferView().get()),
       .per_frame_cb = MakeObserver(per_frame_cb.GetBufferView().get())
     };
@@ -864,7 +823,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     cam_cmd.ClearRenderTarget(*velocity_rt->GetColorTex(), std::array{0.0f, 0.0f, 0.0f, 0.0f}, {});
     cam_cmd.ClearDepthStencil(*depth_rt->GetDepthStencilTex(), D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR_VALUE, 0, {});
 
-    cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, mtl_samp_idx), samp_af16_wrap_.Get());
+    cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, mtl_samp_idx), common_samplers_.af16_wrap.Get());
     cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, jitter_x),
       prepared_cam.jitter_ndc[0]);
     cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, jitter_y),
@@ -886,7 +845,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     // SSAO pass
     if (frame_packet.render_settings.ssao_enabled) {
       auto const ssao_output = ssao_pass_.Record(cam_cmd, frame, frame_packet.render_settings.ssao, view_ctx,
-        SsaoPass::Input{
+        common_samplers_, {
           .depth_sample_tex = MakeObserver(depth_sample_rt->GetDepthStencilTex().get()),
           .gbuffer1_tex = MakeObserver(gbuffer1_rt->GetColorTex().get()),
         });
@@ -960,17 +919,17 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, shadow_samp_idx),
 #ifdef REVERSE_Z
-      samp_cmp_pcf_ge_.Get()
+      common_samplers_.cmp_pcf_ge.Get()
 #else
-      samp_cmp_pcf_le_.Get()
+      common_samplers_.cmp_pcf_le.Get()
 #endif
     );
     cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, point_clamp_samp_idx),
-      samp_point_clamp_.Get());
+      common_samplers_.point_clamp.Get());
     cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, bi_clamp_samp_idx),
-      samp_bi_clamp_.Get());
+      common_samplers_.bi_clamp.Get());
     cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, tri_clamp_samp_idx),
-      samp_tri_clamp_.Get());
+      common_samplers_.tri_clamp.Get());
 
 
     cam_cmd.SetRenderTargets(std::span{
@@ -982,7 +941,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // SSR pass
     if (frame_packet.render_settings.ssr_enabled) {
-      ssr_pass_.Record(cam_cmd, frame, frame_packet.render_settings, view_ctx, {
+      ssr_pass_.Record(cam_cmd, frame, frame_packet.render_settings, view_ctx, common_samplers_, {
         .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
         .depth_write_tex = depth_rt->GetDepthStencilTex().get(),
         .color_hdr_tex = color_hdr_rt->GetColorTex().get(),
@@ -993,24 +952,16 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // Skybox pass
     if (frame_packet.skybox_cubemap) {
-      cam_cmd.SetPipelineState(*skybox_pso_);
-      cam_cmd.SetRenderTargets(std::span{
-        std::array{static_cast<wand::Texture const*>(color_hdr_rt->GetColorTex().get())}.data(), 1
-      }, depth_rt->GetDepthStencilTex().get());
-
-      cam_cmd.SetPipelineParameter(wand::ParamField<SkyboxDrawParams>{}, {
-        .per_frame_cb_idx = cam_cmd.ReferenceConstantBuffer(*view_ctx.per_frame_cb),
-        .per_view_cb_idx = cam_cmd.ReferenceConstantBuffer(*view_ctx.per_view_cb),
-        .cubemap_idx = cam_cmd.ReferenceShaderResource(*frame_packet.skybox_cubemap),
-        .samp_idx = samp_af16_clamp_.Get()
+      skybox_pass_.Record(cam_cmd, view_ctx, common_samplers_, {
+        .env_map = frame_packet.skybox_cubemap.get(),
+        .depth_write_tex = depth_rt->GetDepthStencilTex().get(),
+        .target_tex = color_hdr_rt->GetColorTex().get()
       });
-
-      cam_cmd.DrawInstanced(3, 1, 0, 0);
     }
 
     // TAA
 
-    auto const [post_process_input_tex] = taa_pass_.Record(cam_cmd, frame, view_ctx, {
+    auto const [post_process_input_tex] = taa_pass_.Record(cam_cmd, frame, view_ctx, common_samplers_, {
       .color_hdr_tex = color_hdr_rt->GetColorTex().get(),
       .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
       .velocity_tex = velocity_rt->GetColorTex().get(),
@@ -1026,7 +977,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     cam_cmd.SetShaderResource(WAND_PARAM(PostProcessDrawParams, in_tex_idx), *post_process_input_tex);
     cam_cmd.SetPipelineParameter(WAND_PARAM(PostProcessDrawParams, inv_gamma),
       frame_packet.render_settings.inv_gamma);
-    cam_cmd.SetPipelineParameter(WAND_PARAM(PostProcessDrawParams, bi_clamp_samp_idx), samp_bi_clamp_.Get());
+    cam_cmd.SetPipelineParameter(WAND_PARAM(PostProcessDrawParams, bi_clamp_samp_idx), common_samplers_.bi_clamp.Get());
     cam_cmd.SetRenderTargets(std::span{
       std::array{static_cast<wand::Texture const*>(prepared_cam.rt->GetColorTex().get())}.data(), 1
     }, nullptr);
@@ -1808,7 +1759,7 @@ auto SceneRenderer::RecordDirectionalShadows(
   wand::CommandList& cmd
 ) -> void {
   cmd.SetPipelineState(*shadow_pso_);
-  cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, samp_idx), samp_af16_wrap_.Get());
+  cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, samp_idx), common_samplers_.af16_wrap.Get());
   cmd.SetRenderTargets({}, dir_shadow_map_arr_->GetTex().get());
   cmd.ClearDepthStencil(*dir_shadow_map_arr_->GetTex(), D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR_VALUE, 0, {});
 
@@ -1827,7 +1778,7 @@ auto SceneRenderer::RecordPositionalShadows(
   wand::CommandList& cmd
 ) -> void {
   cmd.SetPipelineState(*shadow_pso_);
-  cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, samp_idx), samp_af16_wrap_.Get());
+  cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, samp_idx), common_samplers_.af16_wrap.Get());
   cmd.SetRenderTargets({}, pos_shadow_atlas_->GetTex().get());
   cmd.ClearDepthStencil(*pos_shadow_atlas_->GetTex(), D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR_VALUE, 0, {});
 
@@ -1919,14 +1870,6 @@ auto SceneRenderer::RecreateColorTargetPipelines(DeferredReleaseQueue& release_q
     .ps = CD3DX12_SHADER_BYTECODE{&g_deferred_lighting_ps_bytes, ARRAYSIZE(g_deferred_lighting_ps_bytes)},
     .depth_stencil_state = kDepthStencilReadNotEqual, .ds_format = kDepthFormat, .rt_formats = color_format
   }, sizeof(DeferredLightingDrawParams) / 4);
-
-
-  release_queue.Release(skybox_pso_);
-  skybox_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
-    .vs = CD3DX12_SHADER_BYTECODE{&g_skybox_vs_bytes, ARRAYSIZE(g_skybox_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_skybox_ps_bytes, ARRAYSIZE(g_skybox_ps_bytes)},
-    .depth_stencil_state = kDepthStencilWrite, .ds_format = kDepthFormat, .rt_formats = color_format
-  }, sizeof(SkyboxDrawParams) / 4);
 
   pso_color_format_ = color_buffer_format;
 }

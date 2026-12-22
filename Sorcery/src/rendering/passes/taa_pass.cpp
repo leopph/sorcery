@@ -1,12 +1,12 @@
 #include "taa_pass.hpp"
 
+#include "rendering/common_samplers.hpp"
 #include "rendering/pipeline_presets.hpp"
 #include "rendering/prepared_frame.hpp"
 #include "rendering/render_formats.hpp"
 #include "rendering/temporary_render_target_pool.hpp"
 #include "rendering/view_context.hpp"
 #include "rendering/shaders/shader_interop.h"
-#include "sorcery/extent.hpp"
 
 #ifndef NDEBUG
 #include "rendering/shaders/generated/Debug/taa_resolve_ps.h"
@@ -36,6 +36,7 @@ auto TaaPass::Record(
   wand::CommandList& cmd,
   RenderFrame const& frame,
   ViewContext const& view_ctx,
+  CommonSamplers const& samplers,
   Input const& input
 ) -> Output {
   auto has_history_tex = input.cam->taa_history_rt != nullptr;
@@ -61,7 +62,7 @@ auto TaaPass::Record(
   cmd.SetShaderResource(WAND_PARAM(TaaResolveDrawParams, accum_tex_idx), *history_tex);
   cmd.SetShaderResource(WAND_PARAM(TaaResolveDrawParams, depth_tex_idx), *input.depth_sample_tex);
   cmd.SetShaderResource(WAND_PARAM(TaaResolveDrawParams, velocity_tex_idx), *input.velocity_tex);
-  cmd.SetPipelineParameter(WAND_PARAM(TaaResolveDrawParams, linear_samp_idx), view_ctx.samp_bi_clamp);
+  cmd.SetPipelineParameter(WAND_PARAM(TaaResolveDrawParams, linear_samp_idx), samplers.bi_clamp.Get());
   cmd.SetPipelineParameter(WAND_PARAM(TaaResolveDrawParams, jitter_x), input.cam->jitter_ndc[0]);
   cmd.SetPipelineParameter(WAND_PARAM(TaaResolveDrawParams, jitter_y), input.cam->jitter_ndc[1]);
   cmd.SetPipelineParameter(WAND_PARAM(TaaResolveDrawParams, reset_history), input.cam->history_valid ? 0u : 1u);

@@ -1,5 +1,6 @@
 #include "ssr_pass.hpp"
 
+#include "rendering/common_samplers.hpp"
 #include "rendering/pipeline_presets.hpp"
 #include "rendering/render_formats.hpp"
 #include "rendering/render_settings.hpp"
@@ -67,6 +68,7 @@ auto SsrPass::Record(
   RenderFrame const& frame,
   RenderSettings const& settings,
   ViewContext const& view_ctx,
+  CommonSamplers const& samplers,
   Input const& input
 ) const -> void {
   cmd.SetPipelineState(*ssr_pso_);
@@ -75,7 +77,7 @@ auto SsrPass::Record(
     .lit_scene_tex_idx = cmd.ReferenceShaderResource(*input.color_hdr_tex),
     .gbuffer1_tex_idx = cmd.ReferenceShaderResource(*input.gbuffer1_tex),
     .gbuffer2_tex_idx = cmd.ReferenceShaderResource(*input.gbuffer2_tex),
-    .point_clamp_samp_idx = view_ctx.samp_point_clamp,
+    .point_clamp_samp_idx = samplers.point_clamp.Get(),
     .per_view_cb_idx = cmd.ReferenceConstantBuffer(*view_ctx.per_view_cb),
     .max_roughness = settings.ssr.max_roughness,
     .thickness_vs = settings.ssr.thickness_vs,
@@ -103,7 +105,7 @@ auto SsrPass::Record(
   cmd.SetPipelineParameter(wand::ParamField<SsrComposeDrawParams>{}, {
     .lit_scene_tex_idx = cmd.ReferenceShaderResource(*input.color_hdr_tex),
     .ssr_tex_idx = cmd.ReferenceShaderResource(*ssr_rt->GetColorTex()),
-    .point_clamp_samp_idx = view_ctx.samp_point_clamp
+    .point_clamp_samp_idx = samplers.point_clamp.Get()
   });
 
   auto const ssr_compose_rt_desc = RenderTarget::Desc{

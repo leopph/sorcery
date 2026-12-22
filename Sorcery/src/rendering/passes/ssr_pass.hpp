@@ -9,6 +9,7 @@ namespace sorcery::rendering {
 class RenderFrame;
 class TemporaryRenderTargetPool;
 struct RenderSettings;
+struct CommonSamplers;
 
 
 class SsrPass {
@@ -35,6 +36,7 @@ public:
     RenderFrame const& frame,
     RenderSettings const& settings,
     ViewContext const& view_ctx,
+    CommonSamplers const& samplers,
     Input const& input
   ) const -> void;
 

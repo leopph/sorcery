@@ -5,6 +5,7 @@
 #include <random>
 #include <span>
 
+#include "rendering/common_samplers.hpp"
 #include "rendering/pipeline_presets.hpp"
 #include "rendering/temporary_render_target_pool.hpp"
 #include "rendering/shaders/shader_interop.h"
@@ -118,6 +119,7 @@ auto SsaoPass::Record(
   RenderFrame const& frame,
   SsaoParams const& params,
   ViewContext const& view_ctx,
+  CommonSamplers const& samplers,
   Input const& input
 ) const -> Output {
   // Anything Extract can replace goes through FrameData, and only immutable state is read from members
@@ -140,8 +142,8 @@ auto SsaoPass::Record(
   cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, depth_tex_idx), *input.depth_sample_tex);
   cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, gbuffer1_tex_idx), *input.gbuffer1_tex);
   cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, samp_buf_idx), *samples_buf_);
-  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, point_clamp_samp_idx), view_ctx.samp_point_clamp);
-  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, point_wrap_samp_idx), view_ctx.samp_point_wrap);
+  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, point_clamp_samp_idx), samplers.point_clamp.Get());
+  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, point_wrap_samp_idx), samplers.point_wrap.Get());
   cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, radius), params.radius);
   cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, bias), params.bias);
   cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, power), params.power);
@@ -167,7 +169,7 @@ auto SsaoPass::Record(
   cmd.SetPipelineState(*blur_pso_);
   cmd.SetShaderResource(WAND_PARAM(SsaoBlurDrawParams, in_tex_idx),
     *ssao_rt->GetColorTex());
-  cmd.SetPipelineParameter(WAND_PARAM(SsaoBlurDrawParams, point_clamp_samp_idx), view_ctx.samp_point_clamp);
+  cmd.SetPipelineParameter(WAND_PARAM(SsaoBlurDrawParams, point_clamp_samp_idx), samplers.point_clamp.Get());
   cmd.SetRenderTargets(std::span{
     std::array{static_cast<wand::Texture const*>(ssao_blur_rt->GetColorTex().get())}.data(), 1
   }, nullptr);

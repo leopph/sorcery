@@ -16,6 +16,7 @@ namespace sorcery::rendering {
 class RenderFrame;
 class TemporaryRenderTargetPool;
 class DeferredReleaseQueue;
+struct CommonSamplers;
 
 
 class SsaoPass {
@@ -45,6 +46,7 @@ public:
     RenderFrame const& frame,
     SsaoParams const& params,
     ViewContext const& view_ctx,
+    CommonSamplers const& samplers,
     Input const& input
   ) const -> Output;
 

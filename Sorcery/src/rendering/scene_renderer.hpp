@@ -9,6 +9,8 @@
 
 #include <wand/wand.hpp>
 
+#include "common_samplers.hpp"
+#include "passes/skybox_pass.hpp"
 #include "rendering/camera_setup.hpp"
 #include "rendering/constant_buffer.hpp"
 #include "rendering/prepared_frame.hpp"
@@ -374,19 +376,9 @@ private:
   wand::SharedDeviceHandle<wand::PipelineState> gbuffer_velocity_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> deferred_lighting_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> post_process_pso_;
-  wand::SharedDeviceHandle<wand::PipelineState> skybox_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> irradiance_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> envmap_prefilter_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> brdf_integration_pso_;
-
-  wand::UniqueSamplerHandle samp_cmp_pcf_ge_;
-  wand::UniqueSamplerHandle samp_cmp_pcf_le_;
-  wand::UniqueSamplerHandle samp_af16_clamp_;
-  wand::UniqueSamplerHandle samp_tri_clamp_;
-  wand::UniqueSamplerHandle samp_bi_clamp_;
-  wand::UniqueSamplerHandle samp_point_clamp_;
-  wand::UniqueSamplerHandle samp_af16_wrap_;
-  wand::UniqueSamplerHandle samp_point_wrap_;
 
   std::array<ExtractedFrame, kFramesInFlight> frame_packets_;
   PreparedFrameData prepared_data_;
@@ -394,6 +386,8 @@ private:
   std::vector<ShaderLight> shader_lights_;
   std::vector<ShaderVisibleLight> shader_visible_lights_;
   std::vector<ShaderPositionalLightShadow> shader_pos_shadows_;
+
+  CommonSamplers common_samplers_;
 
   SkinningExtractor skinning_extractor_;
   MeshExtractor mesh_extractor_;
@@ -405,6 +399,7 @@ private:
   SsaoPass ssao_pass_;
   SsrPass ssr_pass_;
   TaaPass taa_pass_;
+  SkyboxPass skybox_pass_;
 
   UINT next_per_instance_cb_idx_{0};
   UINT next_per_view_cb_idx_{0};

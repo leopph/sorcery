@@ -160,10 +160,12 @@
     <ClCompile Include="src\rendering\Camera.cpp" />
     <ClCompile Include="src\rendering\camera_setup.cpp" />
     <ClCompile Include="src\rendering\command_list_pool.cpp" />
+    <ClCompile Include="src\rendering\common_samplers.cpp" />
     <ClCompile Include="src\rendering\deferred_release_queue.cpp" />
     <ClCompile Include="src\rendering\dxgi_format.cpp" />
     <ClCompile Include="src\rendering\extractors\camera_extractor.cpp" />
     <ClCompile Include="src\rendering\passes\skinning_pass.cpp" />
+    <ClCompile Include="src\rendering\passes\skybox_pass.cpp" />
     <ClCompile Include="src\rendering\passes\ssr_pass.cpp" />
     <ClCompile Include="src\rendering\passes\taa_pass.cpp" />
     <ClCompile Include="src\rendering\registries\view_state_registry.cpp" />
@@ -254,8 +256,10 @@
     <ClInclude Include="include\sorcery\world.hpp" />
     <ClInclude Include="include\sorcery\assets\animation_clip.hpp" />
     <ClInclude Include="src\animation_helpers.hpp" />
+    <ClInclude Include="src\rendering\common_samplers.hpp" />
     <ClInclude Include="src\rendering\extractors\camera_extractor.hpp" />
     <ClInclude Include="src\rendering\passes\skinning_pass.hpp" />
+    <ClInclude Include="src\rendering\passes\skybox_pass.hpp" />
     <ClInclude Include="src\rendering\passes\ssr_pass.hpp" />
     <ClInclude Include="src\rendering\passes\taa_pass.hpp" />
     <ClInclude Include="src\rendering\pipeline_presets.hpp" />

@@ -10,6 +10,7 @@ class RenderFrame;
 struct ViewContext;
 class TemporaryRenderTargetPool;
 struct PreparedCamera;
+struct CommonSamplers;
 
 
 class TaaPass {
@@ -35,6 +36,7 @@ public:
     wand::CommandList& cmd,
     RenderFrame const& frame,
     ViewContext const& view_ctx,
+    CommonSamplers const& samplers,
     Input const& input
   ) -> Output;
 
