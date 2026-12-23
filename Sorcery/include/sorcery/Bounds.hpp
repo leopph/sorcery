@@ -29,6 +29,7 @@ class Frustum {
   std::array<Vector4, 6> planes_{};
 
 public:
+  Frustum() = default;
   LEOPPHAPI explicit Frustum(Matrix4 const& mtx);
 
   [[nodiscard]] auto GetPlanes() const noexcept -> std::span<Vector4 const, 6>;

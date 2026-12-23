@@ -9,6 +9,7 @@
 #include "sorcery/viewport.hpp"
 #include "sorcery/host/rendering/view_history_key.hpp"
 #include "sorcery/rendering/Camera.hpp"
+#include "sorcery/scene/LightComponents.hpp"
 
 
 namespace sorcery::rendering {
@@ -61,5 +62,27 @@ struct CameraView {
   std::shared_ptr<RenderTarget> rt;
 
   ViewHistoryKey history;
+};
+
+
+struct LightData {
+  Vector3 color;
+  float intensity;
+
+  Vector3 direction;
+  Vector3 position;
+
+  LightComponent::Type type;
+  float range;
+  float inner_angle;
+  float outer_angle;
+
+  bool casts_shadow;
+  float shadow_near_plane;
+  float shadow_normal_bias;
+  float shadow_depth_bias;
+  float shadow_extension;
+
+  Matrix4 local_to_world_mtx_no_scale;
 };
 }

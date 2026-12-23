@@ -164,6 +164,7 @@
     <ClCompile Include="src\rendering\deferred_release_queue.cpp" />
     <ClCompile Include="src\rendering\dxgi_format.cpp" />
     <ClCompile Include="src\rendering\extractors\camera_extractor.cpp" />
+    <ClCompile Include="src\rendering\light_culling.cpp" />
     <ClCompile Include="src\rendering\passes\ibl_bake_pass.cpp" />
     <ClCompile Include="src\rendering\passes\skinning_pass.cpp" />
     <ClCompile Include="src\rendering\passes\skybox_pass.cpp" />
@@ -181,6 +182,7 @@
     <ClCompile Include="src\rendering\frame_scheduler.cpp" />
     <ClCompile Include="src\rendering\extractors\skinning_extractor.cpp" />
     <ClCompile Include="src\rendering\passes\ssao_pass.cpp" />
+    <ClCompile Include="src\rendering\shadow_setup.cpp" />
     <ClCompile Include="src\rendering\upload_arena.cpp" />
     <ClCompile Include="src\rendering\render_frame.cpp" />
     <ClCompile Include="src\rendering\registries\render_instance_registry.cpp" />
@@ -259,6 +261,7 @@
     <ClInclude Include="src\animation_helpers.hpp" />
     <ClInclude Include="src\rendering\common_samplers.hpp" />
     <ClInclude Include="src\rendering\extractors\camera_extractor.hpp" />
+    <ClInclude Include="src\rendering\light_culling.hpp" />
     <ClInclude Include="src\rendering\passes\ibl_bake_pass.hpp" />
     <ClInclude Include="src\rendering\passes\skinning_pass.hpp" />
     <ClInclude Include="src\rendering\passes\skybox_pass.hpp" />
@@ -276,6 +279,8 @@
     <ClInclude Include="src\rendering\resolvers\mesh_resolver.hpp" />
     <ClInclude Include="src\rendering\scene_snapshot.hpp" />
     <ClInclude Include="src\rendering\extractors\skinning_extractor.hpp" />
+    <ClInclude Include="src\rendering\shadow_map_config.hpp" />
+    <ClInclude Include="src\rendering\shadow_setup.hpp" />
     <ClInclude Include="src\rendering\ssao_params.hpp" />
     <ClInclude Include="include\sorcery\io_helpers.hpp" />
     <ClInclude Include="include\sorcery\material_blend_mode.hpp" />

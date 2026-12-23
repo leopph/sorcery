@@ -174,7 +174,8 @@ auto IblBakePass::RecordPrefilter(
     cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, roughness), roughness);
 
     cmd.DrawInstanced(3, 6, 0, 0);
-    cmd.Seal(prefiltered_env_map);
   }
+
+  cmd.Seal(prefiltered_env_map);
 }
 }

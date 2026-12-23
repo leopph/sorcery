@@ -10,6 +10,7 @@
 #include <wand/wand.hpp>
 
 #include "common_samplers.hpp"
+#include "shadow_setup.hpp"
 #include "passes/ibl_bake_pass.hpp"
 #include "passes/skybox_pass.hpp"
 #include "rendering/camera_setup.hpp"
@@ -18,7 +19,6 @@
 #include "rendering/render_formats.hpp"
 #include "rendering/render_settings.hpp"
 #include "rendering/scene_snapshot.hpp"
-#include "rendering/ShadowCascadeBoundary.hpp"
 #include "rendering/shadow_atlas.hpp"
 #include "rendering/shadow_map_array.hpp"
 #include "rendering/ssao_params.hpp"
@@ -37,7 +37,6 @@
 #include "sorcery/host/rendering/view.hpp"
 #include "sorcery/rendering/config.hpp"
 #include "sorcery/rendering/render_target.hpp"
-#include "sorcery/scene/LightComponents.hpp"
 
 
 namespace sorcery::rendering {
@@ -113,28 +112,6 @@ public:
   SORCERYAPI auto SetGamma(float gamma) noexcept -> void;
 
 private:
-  struct LightData {
-    Vector3 color;
-    float intensity;
-
-    Vector3 direction;
-    Vector3 position;
-
-    LightComponent::Type type;
-    float range;
-    float inner_angle;
-    float outer_angle;
-
-    bool casts_shadow;
-    float shadow_near_plane;
-    float shadow_normal_bias;
-    float shadow_depth_bias;
-    float shadow_extension;
-
-    Matrix4 local_to_world_mtx_no_scale;
-  };
-
-
   struct GizmoDrawData {
     std::uint64_t line_count;
   };
@@ -165,22 +142,6 @@ private:
   };
 
 
-  struct ShadowAllocCandidate {
-    std::uint32_t prepared_shadow_idx;
-    std::uint32_t shadow_idx;
-
-    // 0 is greatest resolution, N is the lowest
-    std::uint32_t requested_res_class;
-
-    // Higher priority requests have a stronger claim
-    // on their requested resolution tier.
-    float priority;
-
-    // How far the light is from the camera.
-    float camera_distance;
-  };
-
-
   struct CameraLightingDataBuffer {
     wand::SharedDeviceHandle<wand::Buffer> buf;
     std::vector<wand::SharedDeviceHandle<wand::BufferView>> cbvs;
@@ -196,65 +157,6 @@ private:
   };
 
 
-  [[nodiscard]] static
-  auto CalculateCameraShadowCascadeBoundaries(
-    PreparedCamera const& cam,
-    ShadowParams const& shadow_params
-  ) -> ShadowCascadeBoundaries;
-
-  // Places the indices of the surviving lights in the passed container.
-  // Returns the number of surviving lights.
-  [[nodiscard]] static
-  auto CullLights(
-    Frustum const& frustum_ws,
-    std::span<LightData const> lights,
-    std::vector<unsigned>& culled_light_indices
-  ) -> uint64_t;
-
-  [[nodiscard]] static
-  auto PrepareDirectionalShadows(
-    std::span<LightData const> lights,
-    std::span<unsigned const> cam_culled_light_indices,
-    CameraView const& cam,
-    ShadowCascadeBoundaries const& shadow_cascade_boundaries,
-    float rt_aspect,
-    std::uint32_t cascade_count,
-    std::uint32_t shadow_map_size,
-    std::vector<RenderView>& views
-  ) -> std::optional<PreparedDirectionalShadows>;
-
-  // Returns the number of shadows placed in the output container.
-  [[nodiscard]]
-  auto PreparePositionalShadows(
-    std::span<LightData const> lights,
-    std::span<std::uint32_t const> cam_culled_light_indices,
-    CameraView const& cam,
-    RenderView const& cam_view,
-    float shadow_distance,
-    std::uint32_t atlas_size,
-    std::vector<RenderView>& views,
-    std::vector<PreparedPositionalShadow>& shadows
-  ) -> std::uint32_t;
-
-  // Returns how many lights shadows were created for.
-  [[nodiscard]]
-  auto GeneratePositionalShadowCandidates(
-    std::span<LightData const> lights,
-    std::span<std::uint32_t const> cam_culled_light_indices,
-    CameraView const& cam,
-    RenderView const& cam_view,
-    float shadow_distance,
-    std::vector<PreparedPositionalShadow>& shadows
-  ) -> std::uint32_t;
-
-  auto AllocatePositionalShadows(
-    std::span<LightData const> lights,
-    std::span<unsigned const> cam_culled_light_indices,
-    std::uint32_t shadow_atlas_size,
-    std::span<PreparedPositionalShadow> shadows,
-    std::vector<RenderView>& views
-  ) -> void;
-
   static
   auto EnsureCameraLightingBufferCapacity(
     wand::GraphicsDevice& device,
@@ -267,7 +169,7 @@ private:
     ExtractedFrame const& frame_packet,
     RenderFrame const& frame,
     PreparedDirectionalShadows const& shadows,
-    std::span<RenderView const> views,
+    std::uint32_t cascade_count,
     wand::CommandList& cmd
   ) -> void;
 
@@ -275,7 +177,6 @@ private:
     ExtractedFrame const& frame_packet,
     RenderFrame const& frame,
     std::span<PreparedPositionalShadow const> shadows,
-    std::span<RenderView const> views,
     wand::CommandList& cmd
   ) -> void;
 
@@ -376,8 +277,7 @@ private:
   wand::SharedDeviceHandle<wand::PipelineState> post_process_pso_;
 
   std::array<ExtractedFrame, kFramesInFlight> frame_packets_;
-  PreparedFrameData prepared_data_;
-  std::vector<ShadowAllocCandidate> shadow_alloc_candidates_;
+  PreparedFrame prepared_frame_;
   std::vector<ShaderLight> shader_lights_;
   std::vector<ShaderVisibleLight> shader_visible_lights_;
   std::vector<ShaderPositionalLightShadow> shader_pos_shadows_;
@@ -389,6 +289,7 @@ private:
   CameraExtractor camera_extractor_;
 
   CameraSetup camera_setup_;
+  ShadowSetup shadow_setup_;
 
   SkinningPass skinning_pass_;
   SsaoPass ssao_pass_;

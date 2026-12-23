@@ -5,6 +5,7 @@
 #include <optional>
 #include <vector>
 
+#include "ShadowCascadeBoundary.hpp"
 #include "rendering/render_view.hpp"
 #include "sorcery/Math.hpp"
 
@@ -17,8 +18,8 @@ struct PreparedDirectionalShadows {
   // Index into the camera's culled light index slice.
   std::uint32_t local_culled_light_idx;
 
-  std::uint32_t first_view;
-  std::uint32_t view_count;
+  // Valid up to the runtime cascade count
+  std::array<RenderView, MAX_CASCADE_COUNT> views;
 };
 
 
@@ -30,7 +31,7 @@ struct PreparedPositionalShadow {
   std::uint8_t allocated_mask;
 
   // Valid if bit N is set.
-  std::array<std::uint32_t, 6> view_indices;
+  std::array<RenderView, 6> views;
 };
 
 
@@ -42,18 +43,28 @@ struct PreparedCamera {
   RenderTarget* rt;
   RenderTarget* taa_history_rt;
   bool history_valid;
+};
 
+
+struct CameraLights {
+  std::uint32_t first_light;
+  std::uint32_t light_count;
+};
+
+
+struct CameraShadows {
+  ShadowCascadeBoundaries cascades;
   std::optional<PreparedDirectionalShadows> dir_shadows;
-
   std::uint32_t first_pos_shadow;
   std::uint32_t pos_shadow_count;
 };
 
 
-struct PreparedFrameData {
+struct PreparedFrame {
   std::vector<PreparedCamera> cameras;
-  std::vector<std::uint32_t> culled_light_indices;
-  std::vector<RenderView> views;
+  std::vector<CameraLights> camera_lights;
+  std::vector<CameraShadows> camera_shadows;
+  std::vector<std::uint32_t> culled_lights;
   std::vector<PreparedPositionalShadow> pos_shadows;
 };
 }
