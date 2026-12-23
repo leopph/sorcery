@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cassert>
+#include <cstddef>
+
 #include "sorcery/util.hpp"
 
 
@@ -45,6 +48,52 @@ auto MappedConstantBuffer<T>::GetData() -> T& {
 template<typename T>
 auto MappedConstantBuffer<T>::GetData() const -> T const& {
   return *ptr_;
+}
+
+
+template<typename T>
+MappedConstantBufferArray<T>::MappedConstantBufferArray(wand::GraphicsDevice& device, std::size_t const count) {
+  auto const element_size = static_cast<UINT>(RoundToNextMultiple(sizeof(T), kConstantBufferSizeRounding));
+  auto const buffer = device.CreateBuffer({
+    .size = count * element_size,
+    .usage = wand::BufferUsage::kConstantBuffer
+  }, wand::CpuAccess::kWrite);
+
+  auto const mapped = static_cast<std::byte*>(buffer->Map());
+  elements_.resize(count);
+
+  for (auto i = 0uz; i < count; ++i) {
+    auto& elem = elements_[i];
+
+    elem.view = device.CreateBufferView({
+      .region = {
+        .offset = i * element_size,
+        .size = element_size,
+        .stride = 0
+      },
+      .usage = wand::BufferViewUsage::kConstantBuffer
+    }, buffer);
+
+    elem.ptr = reinterpret_cast<T*>(mapped + i * element_size);
+  }
+}
+
+
+template<typename T> auto MappedConstantBufferArray<T>::GetData(std::size_t idx) -> T& {
+  assert(idx < elements_.size() && "Index out of range!");
+  return *elements_[idx].ptr;
+}
+
+
+template<typename T>
+auto MappedConstantBufferArray<T>::GetBufferView(std::size_t const idx) const -> wand::BufferView const& {
+  assert(idx < elements_.size() && "Index out of range!");
+  return *elements_[idx].view;
+}
+
+
+template<typename T> auto MappedConstantBufferArray<T>::GetArraySize() const -> std::size_t {
+  return elements_.size();
 }
 
 

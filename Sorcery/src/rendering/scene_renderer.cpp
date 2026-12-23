@@ -177,7 +177,8 @@ SceneRenderer::SceneRenderer(
   ssr_pass_{device, rt_pool},
   taa_pass_{device, rt_pool},
   skybox_pass_{device},
-  ibl_bake_pass_{device} {
+  ibl_bake_pass_{device},
+  mesh_drawer_{device} {
   dir_shadow_map_arr_ = std::make_unique<ShadowMapArray>(device_.Get(), kDepthFormat, kDirShadowMapSize,
     MAX_CASCADE_COUNT);
   dir_shadow_map_arr_->GetTex()->SetDebugName(L"Directional Shadow Map Array");
@@ -186,7 +187,6 @@ SceneRenderer::SceneRenderer(
   pos_shadow_atlas_->GetTex()->SetDebugName(L"Positional Shadow Atlas");
 
   CreatePerViewConstantBuffers(1);
-  CreatePerInstanceConstantBuffers(100);
 
   white_tex_ = device_->CreateTexture(wand::TextureDesc{
     .dimension = wand::TextureDimension::k2D, .width = 1, .height = 1, .depth_or_array_size = 1, .mip_levels = 1,
@@ -513,6 +513,10 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
     frame.GetUploadArena().UploadBuffer(cmd, pos_shadow_buf, 0, as_bytes(std::span{shader_pos_shadows_}));
   }
 
+  // Reset mesh drawer
+
+  mesh_drawer_.BeginFrame();
+
   // Work needed for initialization
 
   if (!gpu_init_upload_work_recorded_) {
@@ -697,7 +701,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, prev_jitter_y),
       prepared_cam.prev_jitter_ndc[1]);
 
-    DrawMeshes(frame_packet.mesh_instances, prepared_cam.view, *view_ctx.per_view_cb, frame_idx, cam_cmd);
+    mesh_drawer_.DrawMeshes(frame_packet.mesh_instances, prepared_cam.view, *view_ctx.per_view_cb, frame_idx, cam_cmd);
 
     // Duplicate depth texture so that we can sample it and use it for depth test at the same time.
     // This is only a workaround, the ideal would be to transition the depth texture to a simultaneous
@@ -1139,27 +1143,6 @@ auto SceneRenderer::SetPerViewConstants(
 }
 
 
-auto SceneRenderer::SetPerInstanceConstants(
-  MappedConstantBuffer<ShaderPerInstanceConstants>& cb,
-  Matrix4 const& model_mtx,
-  Matrix4 const& view_mtx,
-  Matrix4 const& proj_mtx,
-  Matrix4 const& prev_model_mtx,
-  float const max_abs_scaling,
-  bool const disable_meshlet_culling
-) -> void {
-  cb.GetData() = ShaderPerInstanceConstants{
-    .modelMtx = model_mtx,
-    .invTranspModelMtx = model_mtx.Inverse().Transpose(),
-    .model_view_mtx = model_mtx * view_mtx,
-    .model_view_proj_mtx = model_mtx * view_mtx * proj_mtx,
-    .prev_model_mtx = prev_model_mtx,
-    .max_abs_scaling = max_abs_scaling,
-    .disable_meshlet_culling = disable_meshlet_culling
-  };
-}
-
-
 auto SceneRenderer::RecreateColorTargetPipelines(DeferredReleaseQueue& release_queue,
                                                  DXGI_FORMAT const color_buffer_format) -> void {
   CD3DX12_RT_FORMAT_ARRAY const color_format{
@@ -1197,20 +1180,6 @@ auto SceneRenderer::CreatePerViewConstantBuffers(UINT const count) -> void {
 }
 
 
-auto SceneRenderer::CreatePerInstanceConstantBuffers(UINT const count) -> void {
-  per_inst_cbs_.reserve(per_inst_cbs_.size() + count);
-
-  for (UINT i{0}; i < count; i++) {
-    per_inst_cbs_.emplace_back(
-      std::array{
-        MappedConstantBuffer<ShaderPerInstanceConstants>{*device_},
-        MappedConstantBuffer<ShaderPerInstanceConstants>{*device_}
-      }
-    );
-  }
-}
-
-
 auto SceneRenderer::AcquirePerViewConstantBuffer(
   std::uint32_t const frame_idx) -> MappedConstantBuffer<ShaderPerViewConstants>& {
   if (next_per_view_cb_idx_ >= per_view_cbs_.size()) {
@@ -1218,16 +1187,6 @@ auto SceneRenderer::AcquirePerViewConstantBuffer(
   }
 
   return per_view_cbs_[next_per_view_cb_idx_++][frame_idx];
-}
-
-
-auto SceneRenderer::AcquirePerInstanceConstantBuffer(
-  std::uint32_t const frame_idx) -> MappedConstantBuffer<ShaderPerInstanceConstants>& {
-  if (next_per_instance_cb_idx_ >= per_inst_cbs_.size()) {
-    CreatePerInstanceConstantBuffers(1);
-  }
-
-  return per_inst_cbs_[next_per_instance_cb_idx_++][frame_idx];
 }
 
 
@@ -1268,73 +1227,6 @@ auto SceneRenderer::RecordDepthOnlyPass(
   cmd.SetScissorRects(std::span{&view.scissor, 1});
 
   cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, rt_idx), rt_idx);
-  DrawMeshes(frame_packet.mesh_instances, view, *per_view_cb.GetBufferView(), frame_idx, cmd);
-}
-
-
-auto SceneRenderer::DrawMeshes(
-  std::span<MeshInstance const> const instances,
-  RenderView const& view,
-  wand::BufferView const& per_view_cb,
-  std::uint32_t const frame_idx,
-  wand::CommandList& cmd
-) -> void {
-  cmd.SetPipelineParameter(WAND_PARAM(MeshDrawParams, view), {
-    .per_view_cbv = cmd.ReferenceConstantBuffer(per_view_cb)
-  });
-
-  for (auto const& inst : instances) {
-    auto& per_inst_cb = AcquirePerInstanceConstantBuffer(frame_idx);
-    SetPerInstanceConstants(per_inst_cb, inst.local_to_world_mtx, view.view_mtx, view.proj_mtx,
-      inst.prev_local_to_world_mtx, inst.max_abs_scaling, inst.disable_meshlet_culling);
-
-    cmd.SetPipelineParameter(WAND_PARAM(MeshDrawParams, instance), {
-      .pos_buf_srv = cmd.ReferenceShaderResource(*inst.streams.pos),
-      .norm_buf_srv = cmd.ReferenceShaderResource(*inst.streams.norm),
-      .tan_buf_srv = cmd.ReferenceShaderResource(*inst.streams.tan),
-      .uv_buf_srv = cmd.ReferenceShaderResource(*inst.mesh->GetUvBuffer()),
-      .prev_frame_pos_buf_srv = inst.streams.prev_pos
-                                  ? cmd.ReferenceShaderResource(*inst.streams.prev_pos)
-                                  : INVALID_RES_IDX,
-      .vertex_idx_buf_srv = cmd.ReferenceShaderResource(*inst.mesh->GetVertexIndexBuffer()),
-      .prim_idx_buf_srv = cmd.ReferenceShaderResource(*inst.mesh->GetPrimitiveIndexBuffer()),
-      .meshlet_buf_srv = cmd.ReferenceShaderResource(*inst.mesh->GetMeshletBuffer()),
-      .cull_data_buf_srv = cmd.ReferenceShaderResource(*inst.mesh->GetCullDataBuffer()),
-      .idx32 = inst.mesh->Has32BitIndices(),
-      .per_inst_cbv = cmd.ReferenceConstantBuffer(*per_inst_cb.GetBufferView()),
-      .pad = {}
-    });
-
-    for (auto const& sm : inst.mesh->GetSubmeshes()) {
-      if (sm.mtl_idx >= inst.materials.size() || !inst.materials[sm.mtl_idx]) {
-        continue;
-      }
-
-      auto constexpr max_dispatch_thread_group_count = 65535u;
-      auto constexpr max_meshlet_count_per_dispatch = AS_THREAD_GROUP_SIZE * max_dispatch_thread_group_count;
-
-      auto const submesh_meshlet_end = sm.first_meshlet + sm.meshlet_count;
-
-      for (auto meshlet_offset = sm.first_meshlet; meshlet_offset < submesh_meshlet_end;
-           meshlet_offset += max_meshlet_count_per_dispatch) {
-        auto const this_dispatch_meshlet_count = std::min(submesh_meshlet_end - meshlet_offset,
-          max_meshlet_count_per_dispatch);
-
-        auto const this_dispatch_thread_group_count = DivRoundUp<UINT>(this_dispatch_meshlet_count,
-          AS_THREAD_GROUP_SIZE);
-
-        auto const& mtl = *inst.materials[sm.mtl_idx];
-
-        cmd.SetPipelineParameter(WAND_PARAM(MeshDrawParams, dispatch), {
-          .mtl_buf_cbv = cmd.ReferenceConstantBuffer(*mtl.GetBufferView()),
-          .meshlet_count = this_dispatch_meshlet_count,
-          .meshlet_offset = meshlet_offset,
-          .base_vertex = sm.base_vertex,
-        });
-
-        cmd.DispatchMesh(this_dispatch_thread_group_count, 1, 1);
-      }
-    }
-  }
+  mesh_drawer_.DrawMeshes(frame_packet.mesh_instances, view, *per_view_cb.GetBufferView(), frame_idx, cmd);
 }
 }

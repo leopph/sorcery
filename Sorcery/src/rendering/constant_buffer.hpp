@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 #include "wand/wand.hpp"
 
 
@@ -19,6 +21,31 @@ public:
 private:
   wand::SharedDeviceHandle<wand::BufferView> buffer_view_{};
   T* ptr_{nullptr};
+};
+
+
+template<typename T>
+class MappedConstantBufferArray {
+public:
+  MappedConstantBufferArray(wand::GraphicsDevice& device, std::size_t count);
+
+  [[nodiscard]]
+  auto GetData(std::size_t idx) -> T&;
+
+  [[nodiscard]]
+  auto GetBufferView(std::size_t idx) const -> wand::BufferView const&;
+
+  [[nodiscard]]
+  auto GetArraySize() const -> std::size_t;
+
+private:
+  struct Element {
+    wand::SharedDeviceHandle<wand::BufferView> view;
+    T* ptr{nullptr};
+  };
+
+
+  std::vector<Element> elements_;
 };
 
 

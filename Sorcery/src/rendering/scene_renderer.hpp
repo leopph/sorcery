@@ -10,6 +10,7 @@
 #include <wand/wand.hpp>
 
 #include "common_samplers.hpp"
+#include "mesh_drawer.hpp"
 #include "shadow_setup.hpp"
 #include "passes/ibl_bake_pass.hpp"
 #include "passes/skybox_pass.hpp"
@@ -198,26 +199,12 @@ private:
     int rt_height
   ) -> void;
 
-  static
-  auto SetPerInstanceConstants(
-    MappedConstantBuffer<ShaderPerInstanceConstants>& cb,
-    Matrix4 const& model_mtx,
-    Matrix4 const& view_mtx,
-    Matrix4 const& proj_mtx,
-    Matrix4 const& prev_model_mtx,
-    float max_abs_scaling, bool disable_meshlet_culling
-  ) -> void;
-
   auto RecreateColorTargetPipelines(DeferredReleaseQueue& release_queue, DXGI_FORMAT color_buffer_format) -> void;
 
   auto ReleaseUnusedEnvironmentLighting(RenderFrame const& frame) -> void;
 
   auto CreatePerViewConstantBuffers(UINT count) -> void;
-  auto CreatePerInstanceConstantBuffers(UINT count) -> void;
-
   auto AcquirePerViewConstantBuffer(std::uint32_t frame_idx) -> MappedConstantBuffer<ShaderPerViewConstants>&;
-  auto AcquirePerInstanceConstantBuffer(std::uint32_t frame_idx) -> MappedConstantBuffer<ShaderPerInstanceConstants>&;
-
 
   auto RecordGpuInitUploadWork(RenderFrame& frame, wand::CommandList& cmd) const -> void;
   auto RecordGpuInitWork(RenderFrame& frame) const -> void;
@@ -227,14 +214,6 @@ private:
     RenderView const& view,
     std::uint32_t frame_idx,
     std::uint32_t rt_idx,
-    wand::CommandList& cmd
-  ) -> void;
-
-  auto DrawMeshes(
-    std::span<MeshInstance const> instances,
-    RenderView const& view,
-    wand::BufferView const& per_view_cb,
-    std::uint32_t frame_idx,
     wand::CommandList& cmd
   ) -> void;
 
@@ -297,6 +276,8 @@ private:
   TaaPass taa_pass_;
   SkyboxPass skybox_pass_;
   IblBakePass ibl_bake_pass_;
+
+  MeshDrawer mesh_drawer_;
 
   UINT next_per_instance_cb_idx_{0};
   UINT next_per_view_cb_idx_{0};
