@@ -10,6 +10,7 @@
 #include <wand/wand.hpp>
 
 #include "common_samplers.hpp"
+#include "passes/ibl_bake_pass.hpp"
 #include "passes/skybox_pass.hpp"
 #include "rendering/camera_setup.hpp"
 #include "rendering/constant_buffer.hpp"
@@ -156,8 +157,7 @@ private:
     wand::SharedDeviceHandle<wand::Texture> skybox_cubemap;
     wand::SharedDeviceHandle<wand::Texture> irradiance_map;
     wand::SharedDeviceHandle<wand::Texture> prefiltered_env_map;
-    bool draw_irradiance_map;
-    bool draw_prefiltered_env_map;
+    bool bake_ibl;
 
     Vector3 ambient_light;
     float skybox_intensity;
@@ -339,7 +339,6 @@ private:
 
   static constexpr UINT kIrradianceMapSize{64};
   static constexpr UINT kPrefilteredEnvMapSize{1024};
-  static constexpr UINT kBrdfIntegrationMapSize{128};
   static constexpr auto kFramePacketInvalidIdx{~0u};
   static constexpr std::uint64_t kEnvironmentLightingMaxUnusedFrames{10};
   static_assert(kEnvironmentLightingMaxUnusedFrames >= kFramesInFlight && "Environment lighting lifetime too short!");
@@ -368,7 +367,6 @@ private:
   std::array<wand::SharedDeviceHandle<wand::BufferView>, kFramesInFlight> pos_shadow_bufs_;
 
   wand::SharedDeviceHandle<wand::Texture> white_tex_;
-  wand::SharedDeviceHandle<wand::Texture> brdf_integration_map_;
 
   wand::SharedDeviceHandle<wand::PipelineState> shadow_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> depth_resolve_pso_;
@@ -376,9 +374,6 @@ private:
   wand::SharedDeviceHandle<wand::PipelineState> gbuffer_velocity_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> deferred_lighting_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> post_process_pso_;
-  wand::SharedDeviceHandle<wand::PipelineState> irradiance_pso_;
-  wand::SharedDeviceHandle<wand::PipelineState> envmap_prefilter_pso_;
-  wand::SharedDeviceHandle<wand::PipelineState> brdf_integration_pso_;
 
   std::array<ExtractedFrame, kFramesInFlight> frame_packets_;
   PreparedFrameData prepared_data_;
@@ -400,6 +395,7 @@ private:
   SsrPass ssr_pass_;
   TaaPass taa_pass_;
   SkyboxPass skybox_pass_;
+  IblBakePass ibl_bake_pass_;
 
   UINT next_per_instance_cb_idx_{0};
   UINT next_per_view_cb_idx_{0};

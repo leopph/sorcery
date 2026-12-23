@@ -31,43 +31,31 @@
 #include "sorcery/scene/TransformComponent.hpp"
 
 #ifndef NDEBUG
-#include "rendering/shaders/generated/Debug/brdf_integration_ps.h"
-#include "rendering/shaders/generated/Debug/brdf_integration_vs.h"
 #include "rendering/shaders/generated/Debug/deferred_lighting_ps.h"
 #include "rendering/shaders/generated/Debug/deferred_lighting_vs.h"
 #include "rendering/shaders/generated/Debug/depth_only_as.h"
 #include "rendering/shaders/generated/Debug/depth_only_ms.h"
 #include "rendering/shaders/generated/Debug/depth_only_ps.h"
 #include "rendering/shaders/generated/Debug/depth_resolve_cs.h"
-#include "rendering/shaders/generated/Debug/envmap_prefilter_ps.h"
-#include "rendering/shaders/generated/Debug/envmap_prefilter_vs.h"
 #include "rendering/shaders/generated/Debug/gbuffer_velocity_as.h"
 #include "rendering/shaders/generated/Debug/gbuffer_velocity_ms.h"
 #include "rendering/shaders/generated/Debug/gbuffer_velocity_ps.h"
 #include "rendering/shaders/generated/Debug/gizmos_line_vs.h"
 #include "rendering/shaders/generated/Debug/gizmos_ps.h"
-#include "rendering/shaders/generated/Debug/irradiance_ps.h"
-#include "rendering/shaders/generated/Debug/irradiance_vs.h"
 #include "rendering/shaders/generated/Debug/post_process_ps.h"
 #include "rendering/shaders/generated/Debug/post_process_vs.h"
 #else
-#include "rendering/shaders/generated/Release/brdf_integration_ps.h"
-#include "rendering/shaders/generated/Release/brdf_integration_vs.h"
 #include "rendering/shaders/generated/Release/deferred_lighting_ps.h"
 #include "rendering/shaders/generated/Release/deferred_lighting_vs.h"
 #include "rendering/shaders/generated/Release/depth_only_as.h"
 #include "rendering/shaders/generated/Release/depth_only_ms.h"
 #include "rendering/shaders/generated/Release/depth_only_ps.h"
 #include "rendering/shaders/generated/Release/depth_resolve_cs.h"
-#include "rendering/shaders/generated/Release/envmap_prefilter_ps.h"
-#include "rendering/shaders/generated/Release/envmap_prefilter_vs.h"
 #include "rendering/shaders/generated/Release/gbuffer_velocity_as.h"
 #include "rendering/shaders/generated/Release/gbuffer_velocity_ms.h"
 #include "rendering/shaders/generated/Release/gbuffer_velocity_ps.h"
 #include "rendering/shaders/generated/Release/gizmos_line_vs.h"
 #include "rendering/shaders/generated/Release/gizmos_ps.h"
-#include "rendering/shaders/generated/Release/irradiance_ps.h"
-#include "rendering/shaders/generated/Release/irradiance_vs.h"
 #include "rendering/shaders/generated/Release/post_process_ps.h"
 #include "rendering/shaders/generated/Release/post_process_vs.h"
 #endif
@@ -210,7 +198,8 @@ SceneRenderer::SceneRenderer(
   ssao_pass_{device, rt_pool},
   ssr_pass_{device, rt_pool},
   taa_pass_{device, rt_pool},
-  skybox_pass_{device} {
+  skybox_pass_{device},
+  ibl_bake_pass_{device} {
   dir_shadow_map_arr_ = std::make_unique<ShadowMapArray>(device_.Get(), kDepthFormat, 4096, MAX_CASCADE_COUNT);
   dir_shadow_map_arr_->GetTex()->SetDebugName(L"Directional Shadow Map Array");
 
@@ -226,16 +215,6 @@ SceneRenderer::SceneRenderer(
     .component_mapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, .depth_stencil = false, .render_target = false,
     .shader_resource = true, .unordered_access = false
   }, wand::CpuAccess::kNone, nullptr);
-
-  brdf_integration_map_ = device_->CreateTexture(wand::TextureDesc{
-    .dimension = wand::TextureDimension::k2D, .width = kBrdfIntegrationMapSize, .height = kBrdfIntegrationMapSize,
-    .depth_or_array_size = 1, .mip_levels = 1,
-    .format = kBrdfIntegrationMapFormat, .sample_count = 1,
-    .component_mapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, .depth_stencil = false, .render_target = true,
-    .shader_resource = true, .unordered_access = false
-  }, wand::CpuAccess::kNone, std::array{
-    D3D12_CLEAR_VALUE{.Format = kBrdfIntegrationMapFormat, .Color = {0.F, 0.F, 0.F, 1.F}}
-  }.data());
 
   auto constexpr depth_bias_multiplier =
 #ifdef REVERSE_Z
@@ -289,31 +268,6 @@ SceneRenderer::SceneRenderer(
       D3D12_RT_FORMAT_ARRAY{.RTFormats = {kSdrTargetFormat}, .NumRenderTargets = 1}
     },
   }, sizeof(PostProcessDrawParams) / 4);
-
-
-  irradiance_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
-    .vs = CD3DX12_SHADER_BYTECODE{&g_irradiance_vs_bytes, ARRAYSIZE(g_irradiance_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_irradiance_ps_bytes, ARRAYSIZE(g_irradiance_ps_bytes)},
-    .depth_stencil_state = kDepthStencilDisabled, .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
-      D3D12_RT_FORMAT_ARRAY{.RTFormats = {kIrradianceMapFormat}, .NumRenderTargets = 1}
-    },
-  }, sizeof(IrradianceDrawParams) / 4);
-
-  envmap_prefilter_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
-    .vs = CD3DX12_SHADER_BYTECODE{&g_envmap_prefilter_vs_bytes, ARRAYSIZE(g_envmap_prefilter_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_envmap_prefilter_ps_bytes, ARRAYSIZE(g_envmap_prefilter_ps_bytes)},
-    .depth_stencil_state = kDepthStencilDisabled, .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
-      D3D12_RT_FORMAT_ARRAY{.RTFormats = {kPrefilteredEnvMapFormat}, .NumRenderTargets = 1}
-    },
-  }, sizeof(EnvmapPrefilterDrawParams) / 4);
-
-  brdf_integration_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
-    .vs = CD3DX12_SHADER_BYTECODE{&g_brdf_integration_vs_bytes, ARRAYSIZE(g_brdf_integration_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_brdf_integration_ps_bytes, ARRAYSIZE(g_brdf_integration_ps_bytes)},
-    .depth_stencil_state = kDepthStencilDisabled, .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
-      D3D12_RT_FORMAT_ARRAY{.RTFormats = {kBrdfIntegrationMapFormat}, .NumRenderTargets = 1}
-    },
-  }, 0);
 }
 
 
@@ -374,8 +328,7 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
   packet.skybox_cubemap = nullptr;
   packet.irradiance_map = nullptr;
   packet.prefiltered_env_map = nullptr;
-  packet.draw_irradiance_map = false;
-  packet.draw_prefiltered_env_map = false;
+  packet.bake_ibl = false;
 
   if (auto const env_comp = render_world.GetEnvironmentComponent()) {
     packet.ambient_light = env_comp->GetAmbientLightVector();
@@ -401,8 +354,7 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
             lighting.irradiance_map = CreateIblCubemap(*device_, kIrradianceMapFormat, kIrradianceMapSize, 1);
             lighting.prefiltered_env_map = CreateIblCubemap(*device_, kPrefilteredEnvMapFormat,
               kPrefilteredEnvMapSize, 0);
-            packet.draw_irradiance_map = true;
-            packet.draw_prefiltered_env_map = true;
+            packet.bake_ibl = true;
           }
 
           lighting.last_used_frame = frame.GetNumber();
@@ -630,73 +582,12 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
   skinning_pass_.Record(prepass_cmd, frame, frame_packet.skinning_instances);
 
-  if (frame_packet.draw_irradiance_map) {
-    auto const& irradiance_map_desc = frame_packet.irradiance_map->GetDesc();
-
-    auto const irradiance_viewport = CD3DX12_VIEWPORT{
-      0.0F, 0.0F, static_cast<FLOAT>(irradiance_map_desc.width), static_cast<FLOAT>(irradiance_map_desc.height)
-    };
-
-    auto const irradiance_scissor = D3D12_RECT{
-      .left = 0, .top = 0, .right = static_cast<LONG>(irradiance_map_desc.width),
-      .bottom = static_cast<LONG>(irradiance_map_desc.height)
-    };
-
-    prepass_cmd.SetPipelineState(*irradiance_pso_);
-    prepass_cmd.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    prepass_cmd.SetRenderTargets(std::array{frame_packet.irradiance_map.get()}, nullptr);
-    prepass_cmd.SetViewports(std::span{static_cast<D3D12_VIEWPORT const*>(&irradiance_viewport), 1});
-    prepass_cmd.SetScissorRects(std::span{&irradiance_scissor, 1});
-    prepass_cmd.ClearRenderTarget(*frame_packet.irradiance_map, std::array{0.F, 0.F, 0.F, 1.F}, {});
-
-    prepass_cmd.SetPipelineParameter(wand::ParamField<IrradianceDrawParams>{}, {
-      .environment_map_idx = prepass_cmd.ReferenceShaderResource(*frame_packet.skybox_cubemap),
-      .bi_clamp_samp_idx = common_samplers_.bi_clamp.Get(),
-      .pad = {}
+  if (frame_packet.bake_ibl) {
+    ibl_bake_pass_.Record(prepass_cmd, common_samplers_, {
+      .env_map = frame_packet.skybox_cubemap.get(),
+      .irradiance_map = frame_packet.irradiance_map.get(),
+      .prefiltered_env_map = frame_packet.prefiltered_env_map.get()
     });
-
-    prepass_cmd.DrawInstanced(3, 6, 0, 0);
-    prepass_cmd.Seal(*frame_packet.irradiance_map);
-  }
-
-  if (frame_packet.draw_prefiltered_env_map) {
-    prepass_cmd.SetPipelineState(*envmap_prefilter_pso_);
-    prepass_cmd.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-
-    prepass_cmd.SetShaderResource(WAND_PARAM(EnvmapPrefilterDrawParams, env_map_idx), *frame_packet.skybox_cubemap);
-    prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, tri_clamp_samp_idx),
-      common_samplers_.tri_clamp.Get());
-
-    auto const& envmap_desc = frame_packet.prefiltered_env_map->GetDesc();
-    auto const mip_count = wand::GetActualMipLevels(envmap_desc);
-
-    for (auto mip = 0uz; mip < mip_count; ++mip) {
-      auto const mip_scale = std::pow(0.5, mip);
-      auto const mip_width = static_cast<UINT>(envmap_desc.width * mip_scale);
-      auto const mip_height = static_cast<UINT>(envmap_desc.height * mip_scale);
-
-      auto const envmap_viewport = CD3DX12_VIEWPORT{
-        0.0F, 0.0F, static_cast<FLOAT>(mip_width), static_cast<FLOAT>(mip_height)
-      };
-
-      auto const envmap_scissor = D3D12_RECT{
-        .left = 0, .top = 0, .right = static_cast<LONG>(mip_width), .bottom = static_cast<LONG>(mip_height)
-      };
-
-      prepass_cmd.SetViewports(std::span{static_cast<D3D12_VIEWPORT const*>(&envmap_viewport), 1});
-      prepass_cmd.SetScissorRects(std::span{&envmap_scissor, 1});
-      prepass_cmd.SetRenderTargets(std::array{frame_packet.prefiltered_env_map.get()}, nullptr,
-        static_cast<UINT16>(mip));
-      prepass_cmd.ClearRenderTarget(*frame_packet.prefiltered_env_map, std::array{0.F, 0.F, 0.F, 1.F}, {},
-        static_cast<UINT16>(mip));
-
-      auto const roughness = static_cast<float>(mip) / static_cast<float>(mip_count - 1);
-      prepass_cmd.SetPipelineParameter(WAND_PARAM(EnvmapPrefilterDrawParams, roughness), roughness);
-
-      prepass_cmd.DrawInstanced(3, 6, 0, 0);
-    }
-
-    prepass_cmd.Seal(*frame_packet.prefiltered_env_map);
   }
 
   prepass_cmd.End();
@@ -915,7 +806,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
         INVALID_RES_IDX);
     }
     cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, brdf_integration_map_idx),
-      *brdf_integration_map_);
+      ibl_bake_pass_.GetBrdfIntegrationMap());
 
     cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, shadow_samp_idx),
 #ifdef REVERSE_Z
@@ -1943,27 +1834,10 @@ auto SceneRenderer::RecordGpuInitUploadWork(RenderFrame& frame, wand::CommandLis
 
 
 auto SceneRenderer::RecordGpuInitWork(RenderFrame& frame) const -> void {
-  // Draw BRDF integration map
-
-  D3D12_VIEWPORT const brdf_integration_viewport{
-    0.F, 0.F, static_cast<FLOAT>(kBrdfIntegrationMapSize), static_cast<FLOAT>(kBrdfIntegrationMapSize), 0.F, 1.F
-  };
-
-  D3D12_RECT const brdf_integration_scissor_rect{
-    0, 0, kBrdfIntegrationMapSize, kBrdfIntegrationMapSize
-  };
-
-  auto& cmd{frame.AcquireCommandList()};
-  cmd.Begin(brdf_integration_pso_.get());
-  cmd.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-  cmd.SetRenderTargets(std::array{static_cast<wand::Texture const*>(brdf_integration_map_.get())}, nullptr);
-  cmd.SetViewports(std::span{&brdf_integration_viewport, 1});
-  cmd.SetScissorRects(std::span{&brdf_integration_scissor_rect, 1});
-  cmd.ClearRenderTarget(*brdf_integration_map_, std::array{0.F, 0.F, 0.F, 1.F}, {});
-  cmd.DrawInstanced(3, 1, 0, 0);
-  cmd.Seal(*brdf_integration_map_);
+  auto& cmd = frame.AcquireCommandList();
+  cmd.Begin(nullptr);
+  ibl_bake_pass_.RecordBrdfIntegration(cmd);
   cmd.End();
-
   frame.EnqueueCommandList(cmd);
 }
 

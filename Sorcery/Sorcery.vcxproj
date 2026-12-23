@@ -164,6 +164,7 @@
     <ClCompile Include="src\rendering\deferred_release_queue.cpp" />
     <ClCompile Include="src\rendering\dxgi_format.cpp" />
     <ClCompile Include="src\rendering\extractors\camera_extractor.cpp" />
+    <ClCompile Include="src\rendering\passes\ibl_bake_pass.cpp" />
     <ClCompile Include="src\rendering\passes\skinning_pass.cpp" />
     <ClCompile Include="src\rendering\passes\skybox_pass.cpp" />
     <ClCompile Include="src\rendering\passes\ssr_pass.cpp" />
@@ -258,6 +259,7 @@
     <ClInclude Include="src\animation_helpers.hpp" />
     <ClInclude Include="src\rendering\common_samplers.hpp" />
     <ClInclude Include="src\rendering\extractors\camera_extractor.hpp" />
+    <ClInclude Include="src\rendering\passes\ibl_bake_pass.hpp" />
     <ClInclude Include="src\rendering\passes\skinning_pass.hpp" />
     <ClInclude Include="src\rendering\passes\skybox_pass.hpp" />
     <ClInclude Include="src\rendering\passes\ssr_pass.hpp" />
