@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
-#include <cstring>
 #include <iterator>
 #include <limits>
 #include <optional>
@@ -12,11 +11,9 @@
 #include <stdexcept>
 #include <type_traits>
 
-#include "light_culling.hpp"
 #include "random.hpp"
+#include "rendering/light_culling.hpp"
 #include "rendering/pipeline_presets.hpp"
-#include "rendering/render_material.hpp"
-#include "rendering/render_mesh.hpp"
 #include "rendering/shadow_map_config.hpp"
 #include "rendering/view_context.hpp"
 #include "rendering/shaders/shader_interop.h"
@@ -32,9 +29,6 @@
 #ifndef NDEBUG
 #include "rendering/shaders/generated/Debug/deferred_lighting_ps.h"
 #include "rendering/shaders/generated/Debug/deferred_lighting_vs.h"
-#include "rendering/shaders/generated/Debug/depth_only_as.h"
-#include "rendering/shaders/generated/Debug/depth_only_ms.h"
-#include "rendering/shaders/generated/Debug/depth_only_ps.h"
 #include "rendering/shaders/generated/Debug/depth_resolve_cs.h"
 #include "rendering/shaders/generated/Debug/gbuffer_velocity_as.h"
 #include "rendering/shaders/generated/Debug/gbuffer_velocity_ms.h"
@@ -46,9 +40,6 @@
 #else
 #include "rendering/shaders/generated/Release/deferred_lighting_ps.h"
 #include "rendering/shaders/generated/Release/deferred_lighting_vs.h"
-#include "rendering/shaders/generated/Release/depth_only_as.h"
-#include "rendering/shaders/generated/Release/depth_only_ms.h"
-#include "rendering/shaders/generated/Release/depth_only_ps.h"
 #include "rendering/shaders/generated/Release/depth_resolve_cs.h"
 #include "rendering/shaders/generated/Release/gbuffer_velocity_as.h"
 #include "rendering/shaders/generated/Release/gbuffer_velocity_ms.h"
@@ -168,51 +159,28 @@ SceneRenderer::SceneRenderer(
   device_{&device},
   rt_pool_{&rt_pool},
   tex_resolver_{&tex_resolver},
+  per_view_cb_allocator_{
+    ConstantBufferAllocator<ShaderPerViewConstants>{device},
+    ConstantBufferAllocator<ShaderPerViewConstants>{device}
+  },
   common_samplers_{device},
   skinning_extractor_{instance_resolver, mesh_resolver},
   mesh_extractor_{instance_resolver, mesh_resolver, mtl_resolver},
   camera_setup_{device, view_state_registry},
+  mesh_drawer_{device},
   skinning_pass_{device},
   ssao_pass_{device, rt_pool},
   ssr_pass_{device, rt_pool},
   taa_pass_{device, rt_pool},
   skybox_pass_{device},
   ibl_bake_pass_{device},
-  mesh_drawer_{device} {
-  dir_shadow_map_arr_ = std::make_unique<ShadowMapArray>(device_.Get(), kDepthFormat, kDirShadowMapSize,
-    MAX_CASCADE_COUNT);
-  dir_shadow_map_arr_->GetTex()->SetDebugName(L"Directional Shadow Map Array");
-
-  pos_shadow_atlas_ = std::make_unique<ShadowAtlas>(device_.Get(), kDepthFormat, kPosShadowAtlasSize);
-  pos_shadow_atlas_->GetTex()->SetDebugName(L"Positional Shadow Atlas");
-
-  CreatePerViewConstantBuffers(1);
-
+  shadow_pass_{device, mesh_drawer_} {
   white_tex_ = device_->CreateTexture(wand::TextureDesc{
     .dimension = wand::TextureDimension::k2D, .width = 1, .height = 1, .depth_or_array_size = 1, .mip_levels = 1,
     .format = DXGI_FORMAT_R8G8B8A8_UNORM, .sample_count = 1,
     .component_mapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, .depth_stencil = false, .render_target = false,
     .shader_resource = true, .unordered_access = false
   }, wand::CpuAccess::kNone, nullptr);
-
-  auto constexpr depth_bias_multiplier =
-#ifdef REVERSE_Z
-      -1
-#else
-    1
-#endif
-    ;
-
-  shadow_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
-    .ps = CD3DX12_SHADER_BYTECODE{&g_depth_only_ps_bytes, ARRAYSIZE(g_depth_only_ps_bytes)},
-    .as = CD3DX12_SHADER_BYTECODE{&g_depth_only_as_bytes, ARRAYSIZE(g_depth_only_as_bytes)},
-    .ms = CD3DX12_SHADER_BYTECODE{&g_depth_only_ms_bytes, ARRAYSIZE(g_depth_only_ms_bytes)},
-    .depth_stencil_state = kDepthStencilWrite, .ds_format = kDepthFormat,
-    .rasterizer_state = CD3DX12_RASTERIZER_DESC{
-      D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_BACK, FALSE, depth_bias_multiplier * 1, 0.F, depth_bias_multiplier * 2.5F,
-      TRUE, FALSE, FALSE, 0, D3D12_CONSERVATIVE_RASTERIZATION_MODE_OFF
-    }
-  }, sizeof(DepthOnlyDrawParams) / 4);
 
   depth_resolve_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
     .cs = CD3DX12_SHADER_BYTECODE{&g_depth_resolve_cs_bytes, ARRAYSIZE(g_depth_resolve_cs_bytes)}
@@ -356,8 +324,10 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
   cmd.Begin(nullptr);
 
   auto& packet = frame_packets_[frame.GetIndex()];
+  auto& view_cb_allocator = per_view_cb_allocator_[frame.GetIndex()];
+  view_cb_allocator.Reset();
 
-  camera_setup_.Prepare(packet.camera_views, frame, prepared_frame_.cameras);
+  camera_setup_.Prepare(packet.camera_views, frame, view_cb_allocator, prepared_frame_.cameras);
   skinning_pass_.PrepareFrame(cmd, frame, packet.skinning_instances);
 
   if (packet.render_settings.ssao_enabled) {
@@ -404,7 +374,7 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
   // Setup shadows
 
   shadow_setup_.Prepare(packet.camera_views, prepared_frame_.cameras, packet.light_data, prepared_frame_.culled_lights,
-    prepared_frame_.camera_lights, packet.render_settings.shadow, prepared_frame_.camera_shadows,
+    prepared_frame_.camera_lights, packet.render_settings.shadow, view_cb_allocator, prepared_frame_.camera_shadows,
     prepared_frame_.pos_shadows);
 
   // Prepare shader lighting data
@@ -444,13 +414,13 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
           auto const& view = shadow.views[shadow_idx];
 
           Vector2 const atlas_offset{
-            view.viewport.TopLeftX / static_cast<float>(pos_shadow_atlas_->GetSize()),
-            view.viewport.TopLeftY / static_cast<float>(pos_shadow_atlas_->GetSize()),
+            view.viewport.TopLeftX / static_cast<float>(kPosShadowAtlasSize),
+            view.viewport.TopLeftY / static_cast<float>(kPosShadowAtlasSize),
           };
 
           Vector2 const atlas_scale{
-            view.viewport.Width / static_cast<float>(pos_shadow_atlas_->GetSize()),
-            view.viewport.Height / static_cast<float>(pos_shadow_atlas_->GetSize()),
+            view.viewport.Width / static_cast<float>(kPosShadowAtlasSize),
+            view.viewport.Height / static_cast<float>(kPosShadowAtlasSize),
           };
 
           shader_shadow.view_proj_matrices[shadow_idx] = view.view_proj_mtx;
@@ -515,7 +485,7 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
 
   // Reset mesh drawer
 
-  mesh_drawer_.BeginFrame();
+  mesh_drawer_.BeginFrame(frame.GetIndex());
 
   // Work needed for initialization
 
@@ -538,9 +508,6 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     RecordGpuInitWork(frame);
     gpu_init_work_recorded_ = true;
   }
-
-  next_per_instance_cb_idx_ = 0;
-  next_per_view_cb_idx_ = 0;
 
   auto const frame_idx{frame.GetIndex()};
 
@@ -640,16 +607,9 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     auto const velocity_rt = rt_pool_->Acquire(velocity_rt_desc, frame);
     auto const color_hdr_rt = rt_pool_->Acquire(color_hdr_rt_desc, frame);
 
-    // Do not use after updating and view context creation.
-    // Underlying vector may be reallocated and this reference can dangle.
-    auto& cam_per_view_cb = AcquirePerViewConstantBuffer(frame_idx);
-    SetPerViewConstants(cam_per_view_cb, prepared_cam.view, prepared_cam.prev_view_proj_mtx,
-      static_cast<int>(transient_rt_width), static_cast<int>(transient_rt_height));
-
     ViewContext const view_ctx{
       .width = transient_rt_width,
       .height = transient_rt_height,
-      .per_view_cb = MakeObserver(cam_per_view_cb.GetBufferView().get()),
       .per_frame_cb = MakeObserver(per_frame_cb.GetBufferView().get())
     };
 
@@ -660,15 +620,9 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // Shadow pass
     auto const& cam_shadows = prepared_frame_.camera_shadows[cam_idx];
-
-    if (cam_shadows.dir_shadows) {
-      RecordDirectionalShadows(frame_packet, frame, *cam_shadows.dir_shadows,
-        frame_packet.render_settings.shadow.cascade_count, cam_cmd);
-    }
-
-    auto const cam_pos_shadows = std::span{prepared_frame_.pos_shadows}.subspan(cam_shadows.first_pos_shadow,
-      cam_shadows.pos_shadow_count);
-    RecordPositionalShadows(frame_packet, frame, cam_pos_shadows, cam_cmd);
+    auto const [dir_shadow_map, pos_shadow_atlas] = shadow_pass_.Record(cam_cmd, common_samplers_,
+      frame_packet.mesh_instances, cam_shadows, frame_packet.render_settings.shadow.cascade_count,
+      prepared_frame_.pos_shadows);
 
     cam_cmd.SetViewports(std::span{static_cast<D3D12_VIEWPORT const*>(&transient_viewport), 1});
     cam_cmd.SetScissorRects(std::span{static_cast<D3D12_RECT const*>(&transient_scissor), 1});
@@ -701,7 +655,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, prev_jitter_y),
       prepared_cam.prev_jitter_ndc[1]);
 
-    mesh_drawer_.DrawMeshes(frame_packet.mesh_instances, prepared_cam.view, *view_ctx.per_view_cb, frame_idx, cam_cmd);
+    mesh_drawer_.DrawMeshes(frame_packet.mesh_instances, prepared_cam.view, cam_cmd);
 
     // Duplicate depth texture so that we can sample it and use it for depth test at the same time.
     // This is only a workaround, the ideal would be to transition the depth texture to a simultaneous
@@ -712,8 +666,8 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // SSAO pass
     if (frame_packet.render_settings.ssao_enabled) {
-      auto const ssao_output = ssao_pass_.Record(cam_cmd, frame, frame_packet.render_settings.ssao, view_ctx,
-        common_samplers_, {
+      auto const ssao_output = ssao_pass_.Record(cam_cmd, prepared_cam.view, frame, frame_packet.render_settings.ssao,
+        view_ctx, common_samplers_, {
           .depth_sample_tex = MakeObserver(depth_sample_rt->GetDepthStencilTex().get()),
           .gbuffer1_tex = MakeObserver(gbuffer1_rt->GetColorTex().get()),
         });
@@ -736,7 +690,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
       *depth_sample_rt->GetDepthStencilTex());
 
     cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, ssao_tex_idx), *ssao_tex);
-    cam_cmd.SetConstantBuffer(WAND_PARAM(DeferredLightingDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
+    cam_cmd.SetConstantBuffer(WAND_PARAM(DeferredLightingDrawParams, per_view_cb_idx), *prepared_cam.view.cb);
     cam_cmd.SetConstantBuffer(WAND_PARAM(DeferredLightingDrawParams, cam_light_data_buf_idx),
       *camera_lighting_data_bufs_[frame.GetIndex()].cbvs[cam_idx]);
     if (auto const& pos_shadow_buf = pos_shadow_bufs_[frame.GetIndex()]) {
@@ -761,10 +715,8 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
       cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, light_buf_idx),
         INVALID_RES_IDX);
     }
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, pos_shadow_atlas_idx),
-      *pos_shadow_atlas_->GetTex());
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, dir_shadow_arr_idx),
-      *dir_shadow_map_arr_->GetTex());
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, pos_shadow_atlas_idx), *pos_shadow_atlas);
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, dir_shadow_arr_idx), *dir_shadow_map);
 
     cam_cmd.SetConstantBuffer(WAND_PARAM(DeferredLightingDrawParams, per_frame_cb_idx),
       *per_frame_cb.GetBufferView());
@@ -809,7 +761,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // SSR pass
     if (frame_packet.render_settings.ssr_enabled) {
-      ssr_pass_.Record(cam_cmd, frame, frame_packet.render_settings, view_ctx, common_samplers_, {
+      ssr_pass_.Record(cam_cmd, prepared_cam.view, frame, frame_packet.render_settings, view_ctx, common_samplers_, {
         .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
         .depth_write_tex = depth_rt->GetDepthStencilTex().get(),
         .color_hdr_tex = color_hdr_rt->GetColorTex().get(),
@@ -820,7 +772,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // Skybox pass
     if (frame_packet.skybox_cubemap) {
-      skybox_pass_.Record(cam_cmd, view_ctx, common_samplers_, {
+      skybox_pass_.Record(cam_cmd, prepared_cam.view, view_ctx, common_samplers_, {
         .env_map = frame_packet.skybox_cubemap.get(),
         .depth_write_tex = depth_rt->GetDepthStencilTex().get(),
         .target_tex = color_hdr_rt->GetColorTex().get()
@@ -859,7 +811,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
         *line_gizmo_vertex_data_buffers_[frame_idx].GetBufferView());
       cam_cmd.SetShaderResource(WAND_PARAM(GizmoDrawParams, color_buf_idx),
         *gizmo_color_buffers_[frame_idx].GetBufferView());
-      cam_cmd.SetConstantBuffer(WAND_PARAM(GizmoDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
+      cam_cmd.SetConstantBuffer(WAND_PARAM(GizmoDrawParams, per_view_cb_idx), *prepared_cam.view.cb);
       cam_cmd.SetRenderTargets(std::span{
         std::array{static_cast<wand::Texture const*>(prepared_cam.rt->GetColorTex().get())}.data(), 1
       }, nullptr);
@@ -1059,45 +1011,6 @@ auto SceneRenderer::EnsureCameraLightingBufferCapacity(
 }
 
 
-auto SceneRenderer::RecordDirectionalShadows(
-  ExtractedFrame const& frame_packet,
-  RenderFrame const& frame,
-  PreparedDirectionalShadows const& shadows,
-  std::uint32_t const cascade_count,
-  wand::CommandList& cmd
-) -> void {
-  cmd.SetPipelineState(*shadow_pso_);
-  cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, samp_idx), common_samplers_.af16_wrap.Get());
-  cmd.SetRenderTargets({}, dir_shadow_map_arr_->GetTex().get());
-  cmd.ClearDepthStencil(*dir_shadow_map_arr_->GetTex(), D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR_VALUE, 0, {});
-
-  for (auto i = 0u; i < cascade_count; ++i) {
-    RecordDepthOnlyPass(frame_packet, shadows.views[i], frame.GetIndex(), i, cmd);
-  }
-}
-
-
-auto SceneRenderer::RecordPositionalShadows(
-  ExtractedFrame const& frame_packet,
-  RenderFrame const& frame,
-  std::span<PreparedPositionalShadow const> const shadows,
-  wand::CommandList& cmd
-) -> void {
-  cmd.SetPipelineState(*shadow_pso_);
-  cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, samp_idx), common_samplers_.af16_wrap.Get());
-  cmd.SetRenderTargets({}, pos_shadow_atlas_->GetTex().get());
-  cmd.ClearDepthStencil(*pos_shadow_atlas_->GetTex(), D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR_VALUE, 0, {});
-
-  for (auto const& shadow : shadows) {
-    for (auto shadow_idx = 0u; shadow_idx < 6; shadow_idx++) {
-      if ((shadow.allocated_mask & (1 << shadow_idx)) != 0) {
-        RecordDepthOnlyPass(frame_packet, shadow.views[shadow_idx], frame.GetIndex(), 0, cmd);
-      }
-    }
-  }
-}
-
-
 auto SceneRenderer::SetPerFrameConstants(MappedConstantBuffer<ShaderPerFrameConstants>& cb,
                                          Vector3 const& ambient_light, float const skybox_intensity,
                                          ShadowParams const& shadow_params, Quaternion const& env_rotation) -> void {
@@ -1108,38 +1021,6 @@ auto SceneRenderer::SetPerFrameConstants(MappedConstantBuffer<ShaderPerFrameCons
     .shadow_filtering_mode = ToShaderShadowFilteringMode(shadow_params.filtering_mode),
     .skybox_inv_rotation = Matrix4{env_rotation.Conjugate()}
   };
-}
-
-
-auto SceneRenderer::SetPerViewConstants(
-  MappedConstantBuffer<ShaderPerViewConstants>& cb,
-  RenderView const& view,
-  Matrix4 const& prev_view_proj_mtx,
-  int const rt_width,
-  int const rt_height
-) -> void {
-  ShaderPerViewConstants data;
-  data.viewMtx = view.view_mtx;
-  data.invViewMtx = view.view_mtx.Inverse();
-  data.projMtx = view.proj_mtx;
-  data.invProjMtx = view.proj_mtx.Inverse();
-  data.viewProjMtx = view.view_proj_mtx;
-  data.invViewProjMtx = data.viewProjMtx.Inverse();
-  data.prev_view_proj_mtx = prev_view_proj_mtx;
-
-  for (auto i = 0; i < 6; i++) {
-    data.frustum_planes_ws[i] = view.frustum_ws.GetPlanes()[i];
-  }
-
-  // View-space camera center: (0,0,0,1) for perspective, (0,0,-1,0) for ortho,
-  // i.e. the direction back toward the viewer (the view looks down +Z).
-  Vector4 const eye_vs{0, 0, -view.proj_mtx[3][3], view.proj_mtx[2][3]};
-  data.eye_ws = eye_vs * data.invViewMtx;
-  data.near_clip_plane = view.near_plane;
-  data.far_clip_plane = view.far_plane;
-  data.screenSize = Vector2{rt_width, rt_height};
-
-  cb.GetData() = data;
 }
 
 
@@ -1167,29 +1048,6 @@ auto SceneRenderer::ReleaseUnusedEnvironmentLighting(RenderFrame const& frame) -
 }
 
 
-auto SceneRenderer::CreatePerViewConstantBuffers(UINT const count) -> void {
-  per_view_cbs_.reserve(per_view_cbs_.size() + count);
-
-  for (UINT i{0}; i < count; i++) {
-    per_view_cbs_.emplace_back(std::array{
-        MappedConstantBuffer<ShaderPerViewConstants>{*device_},
-        MappedConstantBuffer<ShaderPerViewConstants>{*device_}
-      }
-    );
-  }
-}
-
-
-auto SceneRenderer::AcquirePerViewConstantBuffer(
-  std::uint32_t const frame_idx) -> MappedConstantBuffer<ShaderPerViewConstants>& {
-  if (next_per_view_cb_idx_ >= per_view_cbs_.size()) {
-    CreatePerViewConstantBuffers(1);
-  }
-
-  return per_view_cbs_[next_per_view_cb_idx_++][frame_idx];
-}
-
-
 auto SceneRenderer::RecordGpuInitUploadWork(RenderFrame& frame, wand::CommandList& cmd) const -> void {
   // Upload White tex
 
@@ -1209,24 +1067,5 @@ auto SceneRenderer::RecordGpuInitWork(RenderFrame& frame) const -> void {
   ibl_bake_pass_.RecordBrdfIntegration(cmd);
   cmd.End();
   frame.EnqueueCommandList(cmd);
-}
-
-
-auto SceneRenderer::RecordDepthOnlyPass(
-  ExtractedFrame const& frame_packet,
-  RenderView const& view,
-  std::uint32_t const frame_idx,
-  std::uint32_t const rt_idx,
-  wand::CommandList& cmd
-) -> void {
-  auto& per_view_cb = AcquirePerViewConstantBuffer(frame_idx);
-  SetPerViewConstants(per_view_cb, view, {}, static_cast<int>(view.viewport.Width),
-    static_cast<int>(view.viewport.Height));
-
-  cmd.SetViewports(std::span{&view.viewport, 1});
-  cmd.SetScissorRects(std::span{&view.scissor, 1});
-
-  cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, rt_idx), rt_idx);
-  mesh_drawer_.DrawMeshes(frame_packet.mesh_instances, view, *per_view_cb.GetBufferView(), frame_idx, cmd);
 }
 }

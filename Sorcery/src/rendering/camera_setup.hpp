@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -8,12 +7,15 @@
 
 #include "rendering/prepared_frame.hpp"
 #include "rendering/scene_snapshot.hpp"
-#include "sorcery/Math.hpp"
+
+struct ShaderPerViewConstants;
 
 
 namespace sorcery::rendering {
 class RenderFrame;
 class ViewStateRegistry;
+template<typename T>
+class ConstantBufferAllocator;
 
 
 class CameraSetup {
@@ -24,6 +26,7 @@ public:
   auto Prepare(
     std::span<CameraView const> views,
     RenderFrame& frame,
+    ConstantBufferAllocator<ShaderPerViewConstants>& cb_allocator,
     std::vector<PreparedCamera>& out
   ) -> void;
 

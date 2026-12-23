@@ -10,8 +10,7 @@
 namespace sorcery::rendering {
 namespace {
 auto SetPerInstanceConstants(
-  MappedConstantBufferArray<ShaderPerInstanceConstants>& cb,
-  std::size_t const idx,
+  ShaderPerInstanceConstants& constants,
   Matrix4 const& model_mtx,
   Matrix4 const& view_mtx,
   Matrix4 const& proj_mtx,
@@ -19,7 +18,7 @@ auto SetPerInstanceConstants(
   float const max_abs_scaling,
   bool const disable_meshlet_culling
 ) -> void {
-  cb.GetData(idx) = ShaderPerInstanceConstants{
+  constants = ShaderPerInstanceConstants{
     .modelMtx = model_mtx,
     .invTranspModelMtx = model_mtx.Inverse().Transpose(),
     .model_view_mtx = model_mtx * view_mtx,
@@ -33,29 +32,31 @@ auto SetPerInstanceConstants(
 
 
 MeshDrawer::MeshDrawer(wand::GraphicsDevice& device) :
-  device_{&device} {}
+  cb_allocators_{
+    ConstantBufferAllocator<ShaderPerInstanceConstants>{device},
+    ConstantBufferAllocator<ShaderPerInstanceConstants>{device}
+  } {}
 
 
-auto MeshDrawer::BeginFrame() -> void {
-  cursor_ = {.cur_cb_idx = 0, .cur_elem_idx = 0};
+auto MeshDrawer::BeginFrame(std::uint32_t const frame_idx) -> void {
+  frame_idx_ = frame_idx;
+  cb_allocators_[frame_idx].Reset();
 }
 
 
 auto MeshDrawer::DrawMeshes(
   std::span<MeshInstance const> const instances,
   RenderView const& view,
-  wand::BufferView const& per_view_cb,
-  std::uint32_t const frame_idx,
   wand::CommandList& cmd) -> void {
   cmd.SetPipelineParameter(WAND_PARAM(MeshDrawParams, view), {
-    .per_view_cbv = cmd.ReferenceConstantBuffer(per_view_cb)
+    .per_view_cbv = cmd.ReferenceConstantBuffer(*view.cb)
   });
 
   for (auto const& inst : instances) {
-    auto const cb_cursor = AcquireCb(frame_idx);
-    auto& cb = cbs_[frame_idx][cb_cursor.cur_cb_idx];
-    SetPerInstanceConstants(cb, cb_cursor.cur_elem_idx, inst.local_to_world_mtx,
-      view.view_mtx, view.proj_mtx, inst.prev_local_to_world_mtx, inst.max_abs_scaling, inst.disable_meshlet_culling);
+    auto const cb_alloc = cb_allocators_[frame_idx_].Allocate();
+
+    SetPerInstanceConstants(*cb_alloc.data, inst.local_to_world_mtx, view.view_mtx, view.proj_mtx,
+      inst.prev_local_to_world_mtx, inst.max_abs_scaling, inst.disable_meshlet_culling);
 
     cmd.SetPipelineParameter(WAND_PARAM(MeshDrawParams, instance), {
       .pos_buf_srv = cmd.ReferenceShaderResource(*inst.streams.pos),
@@ -70,7 +71,7 @@ auto MeshDrawer::DrawMeshes(
       .meshlet_buf_srv = cmd.ReferenceShaderResource(*inst.mesh->GetMeshletBuffer()),
       .cull_data_buf_srv = cmd.ReferenceShaderResource(*inst.mesh->GetCullDataBuffer()),
       .idx32 = inst.mesh->Has32BitIndices(),
-      .per_inst_cbv = cmd.ReferenceConstantBuffer(cb.GetBufferView(cb_cursor.cur_elem_idx)),
+      .per_inst_cbv = cmd.ReferenceConstantBuffer(*cb_alloc.view),
       .pad = {}
     });
 
@@ -105,22 +106,5 @@ auto MeshDrawer::DrawMeshes(
       }
     }
   }
-}
-
-
-auto MeshDrawer::AcquireCb(std::uint32_t const frame_idx) -> Cursor {
-  if (cursor_.cur_elem_idx == kCbArraySize) {
-    cursor_.cur_elem_idx = 0;
-    ++cursor_.cur_cb_idx;
-  }
-
-  if (cursor_.cur_cb_idx == cbs_[frame_idx].size()) {
-    cbs_[frame_idx].emplace_back(*device_, kCbArraySize);
-  }
-
-  auto const ret = cursor_;
-  ++cursor_.cur_elem_idx;
-
-  return ret;
 }
 }

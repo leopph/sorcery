@@ -2,10 +2,11 @@
 
 #include <algorithm>
 
-#include "projection_utils.hpp"
 #include "random.hpp"
-#include "render_formats.hpp"
-#include "registries/view_state_registry.hpp"
+#include "rendering/projection_utils.hpp"
+#include "rendering/render_formats.hpp"
+#include "rendering/render_view_factory.hpp"
+#include "rendering/registries/view_state_registry.hpp"
 #include "sorcery/host/rendering/render_frame.hpp"
 
 
@@ -69,6 +70,7 @@ CameraSetup::CameraSetup(wand::GraphicsDevice& device, ViewStateRegistry& view_s
 auto CameraSetup::Prepare(
   std::span<CameraView const> const views,
   RenderFrame& frame,
+  ConstantBufferAllocator<ShaderPerViewConstants>& cb_allocator,
   std::vector<PreparedCamera>& out
 ) -> void {
   out.clear();
@@ -149,16 +151,15 @@ auto CameraSetup::Prepare(
       taa_history_rt = history->taa_history_rt.get();
     }
 
-    auto const render_view = RenderView{
+    auto const render_view = CreateRenderView({
       .view_mtx = view_mtx,
       .proj_mtx = proj_mtx,
-      .view_proj_mtx = view_proj_mtx,
-      .frustum_ws = Frustum{view_proj_mtx},
+      .prev_view_proj_mtx = history_view_proj_mtx,
       .viewport = vp,
       .scissor = scissor,
       .near_plane = view.near_plane,
       .far_plane = view.far_plane
-    };
+    }, cb_allocator);
 
     out.emplace_back(render_view, history_view_proj_mtx, jitter_ndc, history_jitter_ndc, view.rt.get(), taa_history_rt,
       history_valid);

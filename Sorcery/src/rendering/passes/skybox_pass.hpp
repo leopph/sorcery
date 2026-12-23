@@ -1,5 +1,6 @@
 #pragma once
 
+#include "rendering/render_view.hpp"
 #include "wand/wand.hpp"
 
 
@@ -29,6 +30,7 @@ public:
 
   auto Record(
     wand::CommandList& cmd,
+    RenderView const& view,
     ViewContext const& view_ctx,
     CommonSamplers const& samplers,
     Input const& input

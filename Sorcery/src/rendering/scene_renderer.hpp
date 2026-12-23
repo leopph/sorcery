@@ -3,36 +3,35 @@
 #include <array>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <span>
 #include <unordered_map>
 
 #include <wand/wand.hpp>
 
-#include "common_samplers.hpp"
-#include "mesh_drawer.hpp"
-#include "shadow_setup.hpp"
-#include "passes/ibl_bake_pass.hpp"
-#include "passes/skybox_pass.hpp"
 #include "rendering/camera_setup.hpp"
+#include "rendering/common_samplers.hpp"
 #include "rendering/constant_buffer.hpp"
+#include "rendering/mesh_drawer.hpp"
 #include "rendering/prepared_frame.hpp"
 #include "rendering/render_formats.hpp"
 #include "rendering/render_settings.hpp"
 #include "rendering/scene_snapshot.hpp"
 #include "rendering/shadow_atlas.hpp"
 #include "rendering/shadow_map_array.hpp"
+#include "rendering/shadow_setup.hpp"
 #include "rendering/ssao_params.hpp"
 #include "rendering/structured_buffer.hpp"
 #include "rendering/temporary_render_target_pool.hpp"
 #include "rendering/extractors/camera_extractor.hpp"
 #include "rendering/extractors/mesh_extractor.hpp"
 #include "rendering/extractors/skinning_extractor.hpp"
+#include "rendering/passes/ibl_bake_pass.hpp"
+#include "rendering/passes/shadow_pass.hpp"
 #include "rendering/passes/skinning_pass.hpp"
+#include "rendering/passes/skybox_pass.hpp"
 #include "rendering/passes/ssao_pass.hpp"
 #include "rendering/passes/ssr_pass.hpp"
 #include "rendering/passes/taa_pass.hpp"
-#include "sorcery/Bounds.hpp"
 #include "sorcery/Color.hpp"
 #include "sorcery/Math.hpp"
 #include "sorcery/host/rendering/view.hpp"
@@ -166,21 +165,6 @@ private:
     std::size_t required_count
   ) -> void;
 
-  auto RecordDirectionalShadows(
-    ExtractedFrame const& frame_packet,
-    RenderFrame const& frame,
-    PreparedDirectionalShadows const& shadows,
-    std::uint32_t cascade_count,
-    wand::CommandList& cmd
-  ) -> void;
-
-  auto RecordPositionalShadows(
-    ExtractedFrame const& frame_packet,
-    RenderFrame const& frame,
-    std::span<PreparedPositionalShadow const> shadows,
-    wand::CommandList& cmd
-  ) -> void;
-
   static
   auto SetPerFrameConstants(
     MappedConstantBuffer<ShaderPerFrameConstants>& cb,
@@ -190,32 +174,12 @@ private:
     Quaternion const& env_rotation
   ) -> void;
 
-  static
-  auto SetPerViewConstants(
-    MappedConstantBuffer<ShaderPerViewConstants>& cb,
-    RenderView const& view,
-    Matrix4 const& prev_view_proj_mtx,
-    int rt_width,
-    int rt_height
-  ) -> void;
-
   auto RecreateColorTargetPipelines(DeferredReleaseQueue& release_queue, DXGI_FORMAT color_buffer_format) -> void;
 
   auto ReleaseUnusedEnvironmentLighting(RenderFrame const& frame) -> void;
 
-  auto CreatePerViewConstantBuffers(UINT count) -> void;
-  auto AcquirePerViewConstantBuffer(std::uint32_t frame_idx) -> MappedConstantBuffer<ShaderPerViewConstants>&;
-
   auto RecordGpuInitUploadWork(RenderFrame& frame, wand::CommandList& cmd) const -> void;
   auto RecordGpuInitWork(RenderFrame& frame) const -> void;
-
-  auto RecordDepthOnlyPass(
-    ExtractedFrame const& frame_packet,
-    RenderView const& view,
-    std::uint32_t frame_idx,
-    std::uint32_t rt_idx,
-    wand::CommandList& cmd
-  ) -> void;
 
   static constexpr UINT kIrradianceMapSize{64};
   static constexpr UINT kPrefilteredEnvMapSize{1024};
@@ -239,8 +203,7 @@ private:
     MappedStructuredBuffer<ShaderLineGizmoVertexData>{*device_},
     MappedStructuredBuffer<ShaderLineGizmoVertexData>{*device_}
   };
-  std::vector<std::array<MappedConstantBuffer<ShaderPerViewConstants>, kFramesInFlight>> per_view_cbs_;
-  std::vector<std::array<MappedConstantBuffer<ShaderPerInstanceConstants>, kFramesInFlight>> per_inst_cbs_;
+  std::array<ConstantBufferAllocator<ShaderPerViewConstants>, kFramesInFlight> per_view_cb_allocator_;
   std::array<wand::SharedDeviceHandle<wand::BufferView>, kFramesInFlight> light_bufs_;
   std::array<wand::SharedDeviceHandle<wand::BufferView>, kFramesInFlight> vis_light_bufs_;
   std::array<CameraLightingDataBuffer, kFramesInFlight> camera_lighting_data_bufs_;
@@ -248,7 +211,6 @@ private:
 
   wand::SharedDeviceHandle<wand::Texture> white_tex_;
 
-  wand::SharedDeviceHandle<wand::PipelineState> shadow_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> depth_resolve_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> line_gizmo_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> gbuffer_velocity_pso_;
@@ -270,20 +232,15 @@ private:
   CameraSetup camera_setup_;
   ShadowSetup shadow_setup_;
 
+  MeshDrawer mesh_drawer_;
+
   SkinningPass skinning_pass_;
   SsaoPass ssao_pass_;
   SsrPass ssr_pass_;
   TaaPass taa_pass_;
   SkyboxPass skybox_pass_;
   IblBakePass ibl_bake_pass_;
-
-  MeshDrawer mesh_drawer_;
-
-  UINT next_per_instance_cb_idx_{0};
-  UINT next_per_view_cb_idx_{0};
-
-  std::unique_ptr<ShadowMapArray> dir_shadow_map_arr_;
-  std::unique_ptr<ShadowAtlas> pos_shadow_atlas_;
+  ShadowPass shadow_pass_;
 
   std::vector<Vector4> gizmo_colors_;
   std::vector<ShaderLineGizmoVertexData> line_gizmo_vertex_data_;

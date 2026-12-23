@@ -65,6 +65,7 @@ auto SsrPass::PrepareFrame(
 
 auto SsrPass::Record(
   wand::CommandList& cmd,
+  RenderView const& view,
   RenderFrame const& frame,
   RenderSettings const& settings,
   ViewContext const& view_ctx,
@@ -78,7 +79,7 @@ auto SsrPass::Record(
     .gbuffer1_tex_idx = cmd.ReferenceShaderResource(*input.gbuffer1_tex),
     .gbuffer2_tex_idx = cmd.ReferenceShaderResource(*input.gbuffer2_tex),
     .point_clamp_samp_idx = samplers.point_clamp.Get(),
-    .per_view_cb_idx = cmd.ReferenceConstantBuffer(*view_ctx.per_view_cb),
+    .per_view_cb_idx = cmd.ReferenceConstantBuffer(*view.cb),
     .max_roughness = settings.ssr.max_roughness,
     .thickness_vs = settings.ssr.thickness_vs,
     .stride = settings.ssr.stride,

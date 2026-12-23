@@ -167,11 +167,13 @@
     <ClCompile Include="src\rendering\light_culling.cpp" />
     <ClCompile Include="src\rendering\mesh_drawer.cpp" />
     <ClCompile Include="src\rendering\passes\ibl_bake_pass.cpp" />
+    <ClCompile Include="src\rendering\passes\shadow_pass.cpp" />
     <ClCompile Include="src\rendering\passes\skinning_pass.cpp" />
     <ClCompile Include="src\rendering\passes\skybox_pass.cpp" />
     <ClCompile Include="src\rendering\passes\ssr_pass.cpp" />
     <ClCompile Include="src\rendering\passes\taa_pass.cpp" />
     <ClCompile Include="src\rendering\registries\view_state_registry.cpp" />
+    <ClCompile Include="src\rendering\render_view_factory.cpp" />
     <ClCompile Include="src\rendering\resolvers\instance_resolver.cpp" />
     <ClCompile Include="src\rendering\resolvers\material_resolver.cpp" />
     <ClCompile Include="src\rendering\extractors\mesh_extractor.cpp" />
@@ -261,10 +263,12 @@
     <ClInclude Include="include\sorcery\assets\animation_clip.hpp" />
     <ClInclude Include="src\animation_helpers.hpp" />
     <ClInclude Include="src\rendering\common_samplers.hpp" />
+    <ClInclude Include="src\rendering\constant_buffer_allocator.hpp" />
     <ClInclude Include="src\rendering\extractors\camera_extractor.hpp" />
     <ClInclude Include="src\rendering\light_culling.hpp" />
     <ClInclude Include="src\rendering\mesh_drawer.hpp" />
     <ClInclude Include="src\rendering\passes\ibl_bake_pass.hpp" />
+    <ClInclude Include="src\rendering\passes\shadow_pass.hpp" />
     <ClInclude Include="src\rendering\passes\skinning_pass.hpp" />
     <ClInclude Include="src\rendering\passes\skybox_pass.hpp" />
     <ClInclude Include="src\rendering\passes\ssr_pass.hpp" />
@@ -275,6 +279,7 @@
     <ClInclude Include="src\rendering\render_formats.hpp" />
     <ClInclude Include="src\rendering\render_settings.hpp" />
     <ClInclude Include="src\rendering\render_view.hpp" />
+    <ClInclude Include="src\rendering\render_view_factory.hpp" />
     <ClInclude Include="src\rendering\resolvers\instance_resolver.hpp" />
     <ClInclude Include="src\rendering\resolvers\material_resolver.hpp" />
     <ClInclude Include="src\rendering\extractors\mesh_extractor.hpp" />
@@ -392,6 +397,7 @@
     <None Include="include\sorcery\host\rendering\view_history_key.inl" />
     <None Include="include\sorcery\observer_ptr.inl" />
     <None Include="include\sorcery\reflection.inl" />
+    <None Include="src\rendering\constant_buffer_allocator.inl" />
     <None Include="src\rendering\shaders\brdf.hlsli" />
     <None Include="src\rendering\shaders\brdf_integration.hlsli" />
     <None Include="src\rendering\shaders\CatmullRom.hlsli" />

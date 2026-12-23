@@ -12,7 +12,6 @@ struct ViewContext {
   std::uint32_t width;
   std::uint32_t height;
 
-  ObserverPtr<wand::BufferView> per_view_cb;
   ObserverPtr<wand::BufferView> per_frame_cb;
 };
 }

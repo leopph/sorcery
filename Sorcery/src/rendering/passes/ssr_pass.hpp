@@ -1,5 +1,6 @@
 #pragma once
 
+#include "rendering/render_view.hpp"
 #include "wand/wand.hpp"
 
 #include "rendering/view_context.hpp"
@@ -33,6 +34,7 @@ public:
 
   auto Record(
     wand::CommandList& cmd,
+    RenderView const& view,
     RenderFrame const& frame,
     RenderSettings const& settings,
     ViewContext const& view_ctx,

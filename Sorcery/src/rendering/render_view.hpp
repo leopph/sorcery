@@ -1,6 +1,6 @@
 #pragma once
 
-#include "wand/wand.hpp"
+#include <wand/wand.hpp>
 
 #include "sorcery/Bounds.hpp"
 #include "sorcery/Math.hpp"
@@ -19,5 +19,7 @@ struct RenderView {
 
   float near_plane;
   float far_plane;
+
+  wand::BufferView const* cb;
 };
 }

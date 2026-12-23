@@ -116,6 +116,7 @@ auto SsaoPass::PrepareFrame(
 
 auto SsaoPass::Record(
   wand::CommandList& cmd,
+  RenderView const& view,
   RenderFrame const& frame,
   SsaoParams const& params,
   ViewContext const& view_ctx,
@@ -148,7 +149,7 @@ auto SsaoPass::Record(
   cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, bias), params.bias);
   cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, power), params.power);
   cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, sample_count), params.sample_count);
-  cmd.SetConstantBuffer(WAND_PARAM(SsaoDrawParams, per_view_cb_idx), *view_ctx.per_view_cb);
+  cmd.SetConstantBuffer(WAND_PARAM(SsaoDrawParams, per_view_cb_idx), *view.cb);
   cmd.SetConstantBuffer(WAND_PARAM(SsaoDrawParams, per_frame_cb_idx), *view_ctx.per_frame_cb);
   cmd.SetRenderTargets(std::span{
     std::array{static_cast<wand::Texture const*>(ssao_rt->GetColorTex().get())}.data(), 1

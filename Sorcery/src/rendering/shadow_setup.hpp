@@ -9,8 +9,14 @@
 #include "rendering/scene_snapshot.hpp"
 #include "rendering/ShadowCascadeBoundary.hpp"
 
+struct ShaderPerViewConstants;
+
 
 namespace sorcery::rendering {
+template<typename T>
+class ConstantBufferAllocator;
+
+
 class ShadowSetup {
 public:
   auto Prepare(
@@ -20,6 +26,7 @@ public:
     std::span<std::uint32_t const> culled_lights,
     std::span<CameraLights const> cam_lights,
     ShadowParams const& settings,
+    ConstantBufferAllocator<ShaderPerViewConstants>& cb_alloc,
     std::vector<CameraShadows>& cam_shadows,
     std::vector<PreparedPositionalShadow>& pos_shadows
   ) -> void;
@@ -55,7 +62,8 @@ private:
     ShadowCascadeBoundaries const& shadow_cascade_boundaries,
     float rt_aspect,
     std::uint32_t cascade_count,
-    std::uint32_t shadow_map_size
+    std::uint32_t shadow_map_size,
+    ConstantBufferAllocator<ShaderPerViewConstants>& cb_alloc
   ) -> std::optional<PreparedDirectionalShadows>;
 
   // Returns the number of shadows placed in the output container.
@@ -67,6 +75,7 @@ private:
     RenderView const& cam_view,
     float shadow_distance,
     std::uint32_t atlas_size,
+    ConstantBufferAllocator<ShaderPerViewConstants>& cb_alloc,
     std::vector<PreparedPositionalShadow>& shadows
   ) -> std::uint32_t;
 
@@ -85,6 +94,7 @@ private:
     std::span<LightData const> lights,
     std::span<unsigned const> cam_culled_light_indices,
     std::uint32_t shadow_atlas_size,
+    ConstantBufferAllocator<ShaderPerViewConstants>& cb_alloc,
     std::span<PreparedPositionalShadow> shadows
   ) -> void;
 

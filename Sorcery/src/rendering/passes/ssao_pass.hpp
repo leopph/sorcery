@@ -4,6 +4,7 @@
 #include <optional>
 #include <vector>
 
+#include "rendering/render_view.hpp"
 #include "wand/wand.hpp"
 
 #include "rendering/ssao_params.hpp"
@@ -43,6 +44,7 @@ public:
   [[nodiscard]]
   auto Record(
     wand::CommandList& cmd,
+    RenderView const& view,
     RenderFrame const& frame,
     SsaoParams const& params,
     ViewContext const& view_ctx,

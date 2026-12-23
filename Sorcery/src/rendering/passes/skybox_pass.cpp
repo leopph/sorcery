@@ -43,6 +43,7 @@ auto SkyboxPass::PrepareFrame(RenderFrame& frame, RenderSettings const& settings
 
 auto SkyboxPass::Record(
   wand::CommandList& cmd,
+  RenderView const& view,
   ViewContext const& view_ctx,
   CommonSamplers const& samplers,
   Input const& input
@@ -52,7 +53,7 @@ auto SkyboxPass::Record(
 
   cmd.SetPipelineParameter(wand::ParamField<SkyboxDrawParams>{}, {
     .per_frame_cb_idx = cmd.ReferenceConstantBuffer(*view_ctx.per_frame_cb),
-    .per_view_cb_idx = cmd.ReferenceConstantBuffer(*view_ctx.per_view_cb),
+    .per_view_cb_idx = cmd.ReferenceConstantBuffer(*view.cb),
     .cubemap_idx = cmd.ReferenceShaderResource(*input.env_map),
     .samp_idx = samplers.af16_clamp.Get()
   });

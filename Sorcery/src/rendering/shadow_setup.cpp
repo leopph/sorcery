@@ -1,5 +1,6 @@
 #include "shadow_setup.hpp"
 
+#include "render_view_factory.hpp"
 #include "rendering/projection_utils.hpp"
 #include "rendering/shadow_map_config.hpp"
 #include "sorcery/Math.hpp"
@@ -36,6 +37,7 @@ auto ShadowSetup::Prepare(
   std::span<std::uint32_t const> const culled_lights,
   std::span<CameraLights const> const cam_lights,
   ShadowParams const& settings,
+  ConstantBufferAllocator<ShaderPerViewConstants>& cb_alloc,
   std::vector<CameraShadows>& cam_shadows,
   std::vector<PreparedPositionalShadow>& pos_shadows
 ) -> void {
@@ -54,11 +56,11 @@ auto ShadowSetup::Prepare(
       this_cam_lights.light_count);
     auto const dir_shadows = PrepareDirectionalShadows(lights, cam_culled_light_indices, extracted_cam, cascades,
       prepared_cam.view.viewport.Width / prepared_cam.view.viewport.Height, settings.cascade_count,
-      kDirShadowMapSize);
+      kDirShadowMapSize, cb_alloc);
 
     auto const first_pos_shadow = static_cast<std::uint32_t>(pos_shadows.size());
     auto const pos_shadow_count = PreparePositionalShadows(lights, cam_culled_light_indices, extracted_cam,
-      prepared_cam.view, settings.distance, kPosShadowAtlasSize, pos_shadows);
+      prepared_cam.view, settings.distance, kPosShadowAtlasSize, cb_alloc, pos_shadows);
 
     cam_shadows.emplace_back(cascades, dir_shadows, first_pos_shadow, pos_shadow_count);
   }
@@ -100,7 +102,8 @@ auto ShadowSetup::PrepareDirectionalShadows(
   ShadowCascadeBoundaries const& shadow_cascade_boundaries,
   float const rt_aspect,
   std::uint32_t const cascade_count,
-  std::uint32_t const shadow_map_size
+  std::uint32_t const shadow_map_size,
+  ConstantBufferAllocator<ShaderPerViewConstants>& cb_alloc
 ) -> std::optional<PreparedDirectionalShadows> {
   auto local_visible_light_idx = std::optional<std::uint32_t>{};
   auto views = std::array<RenderView, MAX_CASCADE_COUNT>{};
@@ -255,11 +258,15 @@ auto ShadowSetup::PrepareDirectionalShadows(
           .bottom = static_cast<LONG>(shadow_map_size)
         };
 
-        views[cascade_idx] = {
-          .view_mtx = shadow_view_mtx, .proj_mtx = shadow_proj_mtx, .view_proj_mtx = shadow_view_proj_mtx,
-          .frustum_ws = shadow_frustum_ws, .viewport = shadow_viewport,
-          .scissor = shadow_scissor, .near_plane = shadow_near_clip, .far_plane = shadow_far_clip
-        };
+        views[cascade_idx] = CreateRenderView({
+          .view_mtx = shadow_view_mtx,
+          .proj_mtx = shadow_proj_mtx,
+          .prev_view_proj_mtx = shadow_view_proj_mtx,
+          .viewport = shadow_viewport,
+          .scissor = shadow_scissor,
+          .near_plane = shadow_near_clip,
+          .far_plane = shadow_far_clip
+        }, cb_alloc);
       }
 
       local_visible_light_idx = i;
@@ -285,13 +292,14 @@ auto ShadowSetup::PreparePositionalShadows(
   RenderView const& cam_view,
   float const shadow_distance,
   std::uint32_t const atlas_size,
+  ConstantBufferAllocator<ShaderPerViewConstants>& cb_alloc,
   std::vector<PreparedPositionalShadow>& shadows
 ) -> std::uint32_t {
   auto const first_shadow = static_cast<std::uint32_t>(shadows.size());
   auto const shadow_count = GeneratePositionalShadowCandidates(lights, cam_culled_light_indices, cam, cam_view,
     shadow_distance, shadows);
 
-  AllocatePositionalShadows(lights, cam_culled_light_indices, atlas_size, shadows);
+  AllocatePositionalShadows(lights, cam_culled_light_indices, atlas_size, cb_alloc, shadows);
 
   // Remove shadows that failed to get any allocation
 
@@ -439,6 +447,7 @@ auto ShadowSetup::AllocatePositionalShadows(
   std::span<LightData const> const lights,
   std::span<unsigned const> const cam_culled_light_indices,
   std::uint32_t const shadow_atlas_size,
+  ConstantBufferAllocator<ShaderPerViewConstants>& cb_alloc,
   std::span<PreparedPositionalShadow> const shadows
 ) -> void {
   std::ranges::sort(shadow_alloc_candidates_, [](auto const& lhs, auto const& rhs) {
@@ -531,11 +540,15 @@ auto ShadowSetup::AllocatePositionalShadows(
     auto const guarded_view_proj_mtx = view_mtx * guarded_proj_mtx;
 
     shadow.allocated_mask |= 1 << shadow_idx;
-    shadow.views[shadow_idx] = {
-      .view_mtx = view_mtx, .proj_mtx = guarded_proj_mtx, .view_proj_mtx = guarded_view_proj_mtx,
-      .frustum_ws = Frustum{guarded_view_proj_mtx}, .viewport = viewport,
-      .scissor = scissor, .near_plane = near_plane, .far_plane = far_plane
-    };
+    shadow.views[shadow_idx] = CreateRenderView({
+      .view_mtx = view_mtx,
+      .proj_mtx = guarded_proj_mtx,
+      .prev_view_proj_mtx = guarded_view_proj_mtx,
+      .viewport = viewport,
+      .scissor = scissor,
+      .near_plane = near_plane,
+      .far_plane = far_plane
+    }, cb_alloc);
   };
 
   for (auto const& candidate : shadow_alloc_candidates_) {
