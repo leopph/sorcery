@@ -27,17 +27,11 @@
 #include "sorcery/scene/TransformComponent.hpp"
 
 #ifndef NDEBUG
-#include "rendering/shaders/generated/Debug/deferred_lighting_ps.h"
-#include "rendering/shaders/generated/Debug/deferred_lighting_vs.h"
-#include "rendering/shaders/generated/Debug/depth_resolve_cs.h"
 #include "rendering/shaders/generated/Debug/gizmos_line_vs.h"
 #include "rendering/shaders/generated/Debug/gizmos_ps.h"
 #include "rendering/shaders/generated/Debug/post_process_ps.h"
 #include "rendering/shaders/generated/Debug/post_process_vs.h"
 #else
-#include "rendering/shaders/generated/Release/deferred_lighting_ps.h"
-#include "rendering/shaders/generated/Release/deferred_lighting_vs.h"
-#include "rendering/shaders/generated/Release/depth_resolve_cs.h"
 #include "rendering/shaders/generated/Release/gizmos_line_vs.h"
 #include "rendering/shaders/generated/Release/gizmos_ps.h"
 #include "rendering/shaders/generated/Release/post_process_ps.h"
@@ -169,17 +163,14 @@ SceneRenderer::SceneRenderer(
   skybox_pass_{device},
   ibl_bake_pass_{device},
   shadow_pass_{device, mesh_drawer_},
-  gbuffer_pass_{device, rt_pool, mesh_drawer_} {
+  gbuffer_pass_{device, rt_pool, mesh_drawer_},
+  deferred_lighting_pass_{device, rt_pool} {
   white_tex_ = device_->CreateTexture(wand::TextureDesc{
     .dimension = wand::TextureDimension::k2D, .width = 1, .height = 1, .depth_or_array_size = 1, .mip_levels = 1,
     .format = DXGI_FORMAT_R8G8B8A8_UNORM, .sample_count = 1,
     .component_mapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, .depth_stencil = false, .render_target = false,
     .shader_resource = true, .unordered_access = false
   }, wand::CpuAccess::kNone, nullptr);
-
-  depth_resolve_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
-    .cs = CD3DX12_SHADER_BYTECODE{&g_depth_resolve_cs_bytes, ARRAYSIZE(g_depth_resolve_cs_bytes)}
-  }, sizeof(DepthResolveDrawParams) / 4);
 
   line_gizmo_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
     .primitive_topology_type = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE,
@@ -311,6 +302,7 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
 
   camera_setup_.Prepare(packet.camera_views, frame, view_cb_allocator, prepared_frame_.cameras);
   skinning_pass_.PrepareFrame(cmd, frame, packet.skinning_instances);
+  deferred_lighting_pass_.PrepareFrame(cmd, frame, packet.render_settings);
 
   if (packet.render_settings.ssao_enabled) {
     ssao_pass_.PrepareFrame(cmd, frame, packet.render_settings.ssao);
@@ -476,10 +468,6 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
     gpu_init_upload_work_recorded_ = true;
   }
 
-  if (packet.render_settings.color_buffer_format != pso_color_format_) {
-    RecreateColorTargetPipelines(frame.GetDeferredReleaseQueue(), packet.render_settings.color_buffer_format);
-  }
-
   cmd.End();
   frame.EnqueueCommandList(cmd);
 }
@@ -536,13 +524,6 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // Allocate render targets
 
-    auto const color_hdr_rt = rt_pool_->Acquire({
-      .width = transient_rt_width, .height = transient_rt_height,
-      .color_format = frame_packet.render_settings.color_buffer_format, .depth_stencil_format = std::nullopt,
-      .sample_count = 1, .debug_name = L"Camera HDR RenderTarget", .enable_unordered_access = true,
-      .color_clear_value = frame_packet.background_color
-    }, frame);
-
     auto const depth_sample_rt = rt_pool_->Acquire({
       .width = transient_rt_width, .height = transient_rt_height, .color_format = std::nullopt,
       .depth_stencil_format = kDepthFormat, .sample_count = 1, .debug_name = L"Camera Depth Sample RenderTarget",
@@ -594,91 +575,33 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     }
 
     // Deferred lighting pass
-
-    cam_cmd.SetPipelineState(*deferred_lighting_pso_);
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer0_idx), *gbuffer0_tex);
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer1_idx), *gbuffer1_tex);
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer2_idx), *gbuffer2_tex);
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer3_idx), *gbuffer3_tex);
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, depth_tex_idx),
-      *depth_sample_rt->GetDepthStencilTex());
-
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, ssao_tex_idx), *ssao_tex);
-    cam_cmd.SetConstantBuffer(WAND_PARAM(DeferredLightingDrawParams, per_view_cb_idx), *prepared_cam.view.cb);
-    cam_cmd.SetConstantBuffer(WAND_PARAM(DeferredLightingDrawParams, cam_light_data_buf_idx),
-      *camera_lighting_data_bufs_[frame.GetIndex()].cbvs[cam_idx]);
-    if (auto const& pos_shadow_buf = pos_shadow_bufs_[frame.GetIndex()]) {
-      cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, pos_shadow_buf_idx),
-        *pos_shadow_buf);
-    } else {
-      cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, pos_shadow_buf_idx),
-        INVALID_RES_IDX);
-    }
-
-    if (auto const& vis_light_buf = vis_light_bufs_[frame.GetIndex()]) {
-      cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, visible_light_buf_idx),
-        *vis_light_buf);
-    } else {
-      cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, visible_light_buf_idx),
-        INVALID_RES_IDX);
-    }
-    if (auto const& light_buf = light_bufs_[frame.GetIndex()]) {
-      cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, light_buf_idx),
-        *light_buf);
-    } else {
-      cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, light_buf_idx),
-        INVALID_RES_IDX);
-    }
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, pos_shadow_atlas_idx), *pos_shadow_atlas);
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, dir_shadow_arr_idx), *dir_shadow_map);
-
-    cam_cmd.SetConstantBuffer(WAND_PARAM(DeferredLightingDrawParams, per_frame_cb_idx),
-      *per_frame_cb.GetBufferView());
-    if (frame_packet.irradiance_map) {
-      cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, irradiance_map_idx),
-        *frame_packet.irradiance_map);
-    } else {
-      cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, irradiance_map_idx),
-        INVALID_RES_IDX);
-    }
-    if (frame_packet.prefiltered_env_map) {
-      cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, prefiltered_env_map_idx),
-        *frame_packet.prefiltered_env_map);
-    } else {
-      cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, prefiltered_env_map_idx),
-        INVALID_RES_IDX);
-    }
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, brdf_integration_map_idx),
-      ibl_bake_pass_.GetBrdfIntegrationMap());
-
-    cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, shadow_samp_idx),
-#ifdef REVERSE_Z
-      common_samplers_.cmp_pcf_ge.Get()
-#else
-      common_samplers_.cmp_pcf_le.Get()
-#endif
-    );
-    cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, point_clamp_samp_idx),
-      common_samplers_.point_clamp.Get());
-    cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, bi_clamp_samp_idx),
-      common_samplers_.bi_clamp.Get());
-    cam_cmd.SetPipelineParameter(WAND_PARAM(DeferredLightingDrawParams, tri_clamp_samp_idx),
-      common_samplers_.tri_clamp.Get());
-
-
-    cam_cmd.SetRenderTargets(std::span{
-      std::array{static_cast<wand::Texture const*>(color_hdr_rt->GetColorTex().get())}.data(), 1
-    }, depth_tex);
-    cam_cmd.ClearRenderTarget(*color_hdr_rt->GetColorTex(), frame_packet.background_color, {});
-
-    cam_cmd.DrawInstanced(3, 1, 0, 0);
+    auto const [hdr_color_tex] = deferred_lighting_pass_.Record(cam_cmd, frame, common_samplers_, prepared_cam, {
+      .gbuffer0_tex = gbuffer0_tex,
+      .gbuffer1_tex = gbuffer1_tex,
+      .gbuffer2_tex = gbuffer2_tex,
+      .gbuffer3_tex = gbuffer3_tex,
+      .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
+      .depth_write_tex = depth_tex,
+      .ssao_tex = ssao_tex,
+      .cam_light_data_buf_cbv = camera_lighting_data_bufs_[frame.GetIndex()].cbvs[cam_idx].get(),
+      .pos_shadow_buf_srv = pos_shadow_bufs_[frame.GetIndex()].get(),
+      .visible_light_buf_srv = vis_light_bufs_[frame.GetIndex()].get(),
+      .light_buf_srv = light_bufs_[frame.GetIndex()].get(),
+      .dir_shadow_map = dir_shadow_map,
+      .pos_shadow_atlas = pos_shadow_atlas,
+      .per_frame_cbv = per_frame_cb.GetBufferView().get(),
+      .irradiance_map = frame_packet.irradiance_map.get(),
+      .prefiltered_env_map = frame_packet.prefiltered_env_map.get(),
+      .brdf_integration_map = &ibl_bake_pass_.GetBrdfIntegrationMap(),
+      .background_color = frame_packet.background_color
+    });
 
     // SSR pass
     if (frame_packet.render_settings.ssr_enabled) {
       ssr_pass_.Record(cam_cmd, prepared_cam.view, frame, frame_packet.render_settings, view_ctx, common_samplers_, {
         .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
         .depth_write_tex = depth_tex,
-        .color_hdr_tex = color_hdr_rt->GetColorTex().get(),
+        .color_hdr_tex = hdr_color_tex,
         .gbuffer1_tex = gbuffer1_tex,
         .gbuffer2_tex = gbuffer2_tex
       });
@@ -689,14 +612,14 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
       skybox_pass_.Record(cam_cmd, prepared_cam.view, view_ctx, common_samplers_, {
         .env_map = frame_packet.skybox_cubemap.get(),
         .depth_write_tex = depth_tex,
-        .target_tex = color_hdr_rt->GetColorTex().get()
+        .target_tex = hdr_color_tex
       });
     }
 
     // TAA
 
     auto const [post_process_input_tex] = taa_pass_.Record(cam_cmd, frame, view_ctx, common_samplers_, {
-      .color_hdr_tex = color_hdr_rt->GetColorTex().get(),
+      .color_hdr_tex = hdr_color_tex,
       .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
       .velocity_tex = velocity_tex,
       .cam = &prepared_cam
@@ -935,23 +858,6 @@ auto SceneRenderer::SetPerFrameConstants(MappedConstantBuffer<ShaderPerFrameCons
     .shadow_filtering_mode = ToShaderShadowFilteringMode(shadow_params.filtering_mode),
     .skybox_inv_rotation = Matrix4{env_rotation.Conjugate()}
   };
-}
-
-
-auto SceneRenderer::RecreateColorTargetPipelines(DeferredReleaseQueue& release_queue,
-                                                 DXGI_FORMAT const color_buffer_format) -> void {
-  CD3DX12_RT_FORMAT_ARRAY const color_format{
-    D3D12_RT_FORMAT_ARRAY{.RTFormats = {color_buffer_format}, .NumRenderTargets = 1}
-  };
-
-  release_queue.Release(deferred_lighting_pso_);
-  deferred_lighting_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
-    .vs = CD3DX12_SHADER_BYTECODE{&g_deferred_lighting_vs_bytes, ARRAYSIZE(g_deferred_lighting_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_deferred_lighting_ps_bytes, ARRAYSIZE(g_deferred_lighting_ps_bytes)},
-    .depth_stencil_state = kDepthStencilReadNotEqual, .ds_format = kDepthFormat, .rt_formats = color_format
-  }, sizeof(DeferredLightingDrawParams) / 4);
-
-  pso_color_format_ = color_buffer_format;
 }
 
 

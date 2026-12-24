@@ -8,6 +8,7 @@
 
 #include <wand/wand.hpp>
 
+#include "passes/deferred_lighting_pass.hpp"
 #include "rendering/camera_setup.hpp"
 #include "rendering/common_samplers.hpp"
 #include "rendering/constant_buffer.hpp"
@@ -173,8 +174,6 @@ private:
     Quaternion const& env_rotation
   ) -> void;
 
-  auto RecreateColorTargetPipelines(DeferredReleaseQueue& release_queue, DXGI_FORMAT color_buffer_format) -> void;
-
   auto ReleaseUnusedEnvironmentLighting(RenderFrame const& frame) -> void;
 
   auto RecordGpuInitUploadWork(RenderFrame& frame, wand::CommandList& cmd) const -> void;
@@ -210,9 +209,7 @@ private:
 
   wand::SharedDeviceHandle<wand::Texture> white_tex_;
 
-  wand::SharedDeviceHandle<wand::PipelineState> depth_resolve_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> line_gizmo_pso_;
-  wand::SharedDeviceHandle<wand::PipelineState> deferred_lighting_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> post_process_pso_;
 
   std::array<ExtractedFrame, kFramesInFlight> frame_packets_;
@@ -240,6 +237,7 @@ private:
   IblBakePass ibl_bake_pass_;
   ShadowPass shadow_pass_;
   GbufferPass gbuffer_pass_;
+  DeferredLightingPass deferred_lighting_pass_;
 
   std::vector<Vector4> gizmo_colors_;
   std::vector<ShaderLineGizmoVertexData> line_gizmo_vertex_data_;
@@ -260,8 +258,6 @@ private:
     .ssr_enabled = false,
     .color_buffer_format = kStandardColorBufferFormat
   };
-
-  DXGI_FORMAT pso_color_format_{DXGI_FORMAT_UNKNOWN};
 
   std::unordered_map<ObserverPtr<wand::Texture const>, EnvironmentLighting> env_lighting_cache_;
 
