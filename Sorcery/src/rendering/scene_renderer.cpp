@@ -2,19 +2,16 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cmath>
 #include <iterator>
 #include <limits>
 #include <optional>
 #include <random>
 #include <ranges>
-#include <stdexcept>
 #include <type_traits>
 
 #include "random.hpp"
 #include "rendering/light_culling.hpp"
 #include "rendering/pipeline_presets.hpp"
-#include "rendering/shadow_map_config.hpp"
 #include "rendering/view_context.hpp"
 #include "rendering/shaders/shader_interop.h"
 #include "rendering/shaders/shadow_filtering_modes.h"
@@ -62,19 +59,6 @@ namespace {
 
 
 [[nodiscard]]
-auto ToShaderLightType(LightComponent::Type const type) -> int {
-  switch (type) {
-    case LightComponent::Type::Directional: return LIGHT_DIRECTIONAL;
-    case LightComponent::Type::Spot: return LIGHT_SPOT;
-    case LightComponent::Type::Point: return LIGHT_POINT;
-  }
-
-  assert(false && "Invalid light type.");
-  return LIGHT_POINT;
-}
-
-
-[[nodiscard]]
 auto ToShaderShadowFilteringMode(ShadowFilteringMode const mode) -> int {
   switch (mode) {
     case ShadowFilteringMode::kNone: return SHADOW_FILTERING_NONE;
@@ -105,32 +89,6 @@ auto GrowCapacity(
   }
 
   return capacity;
-}
-
-
-template<typename T>
-auto EnsureStructuredBufferCapacity(
-  wand::GraphicsDevice& device,
-  wand::SharedDeviceHandle<wand::BufferView>& view,
-  std::size_t const required_count
-) -> void {
-  if (required_count == 0) {
-    return;
-  }
-
-  auto const current_capacity = view ? view->GetRegion().size / sizeof(T) : 0;
-
-  if (current_capacity >= required_count) {
-    return;
-  }
-
-  auto const new_capacity = GrowCapacity(current_capacity, required_count);
-
-  if (new_capacity > std::numeric_limits<UINT64>::max() / sizeof(T)) {
-    throw std::length_error{"Structured buffer size overflow."};
-  }
-
-  view = CreateStructuredBuffer<T>(device, new_capacity, true, false);
 }
 }
 
@@ -300,9 +258,23 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
   auto& view_cb_allocator = per_view_cb_allocator_[frame.GetIndex()];
   view_cb_allocator.Reset();
 
+  // Prepare primary views
   camera_setup_.Prepare(packet.camera_views, frame, view_cb_allocator, prepared_frame_.cameras);
+
+  // Cull lights for primary views
+  CullLights(prepared_frame_.cameras, packet.light_data, prepared_frame_.camera_lights, prepared_frame_.culled_lights);
+
+  // Prepare shadow views
+  shadow_setup_.Prepare(packet.camera_views, prepared_frame_.cameras, packet.light_data, prepared_frame_.culled_lights,
+    prepared_frame_.camera_lights, packet.render_settings.shadow, view_cb_allocator, prepared_frame_.camera_shadows,
+    prepared_frame_.pos_shadows);
+
+  // Run prepare on passes
+
   skinning_pass_.PrepareFrame(cmd, frame, packet.skinning_instances);
-  deferred_lighting_pass_.PrepareFrame(cmd, frame, packet.render_settings);
+  deferred_lighting_pass_.PrepareFrame(cmd, frame, packet.render_settings, packet.light_data, prepared_frame_.cameras,
+    prepared_frame_.camera_lights, prepared_frame_.camera_shadows, prepared_frame_.culled_lights,
+    prepared_frame_.pos_shadows);
 
   if (packet.render_settings.ssao_enabled) {
     ssao_pass_.PrepareFrame(cmd, frame, packet.render_settings.ssao);
@@ -314,147 +286,6 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
 
   if (packet.skybox_cubemap) {
     skybox_pass_.PrepareFrame(frame, packet.render_settings);
-  }
-
-  // Upload lights
-
-  shader_lights_.clear();
-
-  for (auto const& light : packet.light_data) {
-    shader_lights_.emplace_back(light.color, light.intensity, light.direction, ToShaderLightType(light.type),
-      light.position, light.range, std::cos(ToRadians(light.inner_angle / 2)),
-      std::cos(ToRadians(light.outer_angle / 2)));
-  }
-
-  if (!shader_lights_.empty()) {
-    auto& light_buf = light_bufs_[frame.GetIndex()];
-    EnsureStructuredBufferCapacity<ShaderLight>(*device_, light_buf, shader_lights_.size());
-    frame.GetUploadArena().UploadBuffer(cmd, light_buf, 0, as_bytes(std::span{shader_lights_}));
-  }
-
-  // Prepare per camera data
-
-  auto& camera_lighting_data_buf = camera_lighting_data_bufs_[frame.GetIndex()];
-
-  if (!packet.camera_views.empty()) {
-    EnsureCameraLightingBufferCapacity(*device_, frame.GetDeferredReleaseQueue(), camera_lighting_data_buf,
-      packet.camera_views.size());
-  }
-
-  // Cull lights
-
-  CullLights(prepared_frame_.cameras, packet.light_data, prepared_frame_.camera_lights, prepared_frame_.culled_lights);
-
-  // Setup shadows
-
-  shadow_setup_.Prepare(packet.camera_views, prepared_frame_.cameras, packet.light_data, prepared_frame_.culled_lights,
-    prepared_frame_.camera_lights, packet.render_settings.shadow, view_cb_allocator, prepared_frame_.camera_shadows,
-    prepared_frame_.pos_shadows);
-
-  // Prepare shader lighting data
-
-  shader_visible_lights_.clear();
-  shader_pos_shadows_.clear();
-
-  for (auto cam_idx = 0uz; cam_idx < prepared_frame_.cameras.size(); ++cam_idx) {
-    auto const& cam_lights = prepared_frame_.camera_lights[cam_idx];
-    auto const& cam_shadows = prepared_frame_.camera_shadows[cam_idx];
-
-    auto const first_visible_light = static_cast<std::uint32_t>(shader_visible_lights_.size());
-
-    for (auto j = 0u; j < cam_lights.light_count; ++j) {
-      shader_visible_lights_.emplace_back(prepared_frame_.culled_lights[cam_lights.first_light + j], INVALID_IDX);
-    }
-
-    auto const visible_light_count = static_cast<std::uint32_t>(shader_visible_lights_.size() - first_visible_light);
-
-    for (auto j = 0u; j < cam_shadows.pos_shadow_count; ++j) {
-      auto const pos_shadow_idx = cam_shadows.first_pos_shadow + j;
-      auto const& shadow = prepared_frame_.pos_shadows[pos_shadow_idx];
-
-      auto const visible_light_idx = first_visible_light + shadow.local_culled_light_idx;
-      shader_visible_lights_[visible_light_idx].positional_shadow_idx = pos_shadow_idx;
-
-      auto const light_idx = shader_visible_lights_[visible_light_idx].light_idx;
-      auto const& light = packet.light_data[light_idx];
-
-      ShaderPositionalLightShadow shader_shadow{};
-      shader_shadow.allocated_mask = shadow.allocated_mask;
-      shader_shadow.depth_bias = light.shadow_depth_bias;
-      shader_shadow.normal_bias = light.shadow_normal_bias;
-
-      for (auto shadow_idx = 0u; shadow_idx < 6; ++shadow_idx) {
-        if ((shadow.allocated_mask & (1 << shadow_idx)) != 0) {
-          auto const& view = shadow.views[shadow_idx];
-
-          Vector2 const atlas_offset{
-            view.viewport.TopLeftX / static_cast<float>(kPosShadowAtlasSize),
-            view.viewport.TopLeftY / static_cast<float>(kPosShadowAtlasSize),
-          };
-
-          Vector2 const atlas_scale{
-            view.viewport.Width / static_cast<float>(kPosShadowAtlasSize),
-            view.viewport.Height / static_cast<float>(kPosShadowAtlasSize),
-          };
-
-          shader_shadow.view_proj_matrices[shadow_idx] = view.view_proj_mtx;
-          shader_shadow.atlas_offsets[shadow_idx] = atlas_offset;
-          shader_shadow.atlas_scales[shadow_idx] = atlas_scale;
-        }
-      }
-
-      shader_pos_shadows_.emplace_back(shader_shadow);
-    }
-
-    ShaderCameraLightingData lighting_data{
-      .first_visible_light = first_visible_light,
-      .visible_light_count = visible_light_count,
-      .pad = {},
-      .dir_shadow = {
-        .split_distances = {},
-        .view_proj_matrices = {},
-        .depth_bias = {},
-        .normal_bias = {},
-        .light_idx = INVALID_IDX,
-      }
-    };
-
-    if (cam_shadows.dir_shadows) {
-      auto const shadow_light_idx = prepared_frame_.culled_lights[
-        cam_lights.first_light + cam_shadows.dir_shadows->local_culled_light_idx];
-      auto const& light = packet.light_data[shadow_light_idx];
-
-      lighting_data.dir_shadow.light_idx = shadow_light_idx;
-      lighting_data.dir_shadow.depth_bias = light.shadow_depth_bias;
-      lighting_data.dir_shadow.normal_bias = light.shadow_normal_bias;
-
-      for (auto j = 0u; j < MAX_CASCADE_COUNT; ++j) {
-        lighting_data.dir_shadow.split_distances[j] = cam_shadows.cascades[j].farClip;
-      }
-
-      for (auto j = 0u; j < packet.render_settings.shadow.cascade_count; ++j) {
-        lighting_data.dir_shadow.view_proj_matrices[j] = cam_shadows.dir_shadows->views[j].view_proj_mtx;
-      }
-    }
-
-    frame.GetUploadArena().UploadBuffer(cmd, camera_lighting_data_buf.cbvs[cam_idx], 0,
-      as_bytes(std::span{&lighting_data, 1}));
-  }
-
-  // Upload visible lights
-
-  if (!shader_visible_lights_.empty()) {
-    auto& vis_light_buf = vis_light_bufs_[frame.GetIndex()];
-    EnsureStructuredBufferCapacity<ShaderVisibleLight>(*device_, vis_light_buf, shader_visible_lights_.size());
-    frame.GetUploadArena().UploadBuffer(cmd, vis_light_buf, 0, as_bytes(std::span{shader_visible_lights_}));
-  }
-
-  // Upload positional shadows
-
-  if (!shader_pos_shadows_.empty()) {
-    auto& pos_shadow_buf = pos_shadow_bufs_[frame.GetIndex()];
-    EnsureStructuredBufferCapacity<ShaderPositionalLightShadow>(*device_, pos_shadow_buf, shader_pos_shadows_.size());
-    frame.GetUploadArena().UploadBuffer(cmd, pos_shadow_buf, 0, as_bytes(std::span{shader_pos_shadows_}));
   }
 
   // Reset mesh drawer
@@ -575,26 +406,23 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     }
 
     // Deferred lighting pass
-    auto const [hdr_color_tex] = deferred_lighting_pass_.Record(cam_cmd, frame, common_samplers_, prepared_cam, {
-      .gbuffer0_tex = gbuffer0_tex,
-      .gbuffer1_tex = gbuffer1_tex,
-      .gbuffer2_tex = gbuffer2_tex,
-      .gbuffer3_tex = gbuffer3_tex,
-      .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
-      .depth_write_tex = depth_tex,
-      .ssao_tex = ssao_tex,
-      .cam_light_data_buf_cbv = camera_lighting_data_bufs_[frame.GetIndex()].cbvs[cam_idx].get(),
-      .pos_shadow_buf_srv = pos_shadow_bufs_[frame.GetIndex()].get(),
-      .visible_light_buf_srv = vis_light_bufs_[frame.GetIndex()].get(),
-      .light_buf_srv = light_bufs_[frame.GetIndex()].get(),
-      .dir_shadow_map = dir_shadow_map,
-      .pos_shadow_atlas = pos_shadow_atlas,
-      .per_frame_cbv = per_frame_cb.GetBufferView().get(),
-      .irradiance_map = frame_packet.irradiance_map.get(),
-      .prefiltered_env_map = frame_packet.prefiltered_env_map.get(),
-      .brdf_integration_map = &ibl_bake_pass_.GetBrdfIntegrationMap(),
-      .background_color = frame_packet.background_color
-    });
+    auto const [hdr_color_tex] = deferred_lighting_pass_.Record(cam_cmd, frame, common_samplers_, prepared_cam, cam_idx,
+      {
+        .gbuffer0_tex = gbuffer0_tex,
+        .gbuffer1_tex = gbuffer1_tex,
+        .gbuffer2_tex = gbuffer2_tex,
+        .gbuffer3_tex = gbuffer3_tex,
+        .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
+        .depth_write_tex = depth_tex,
+        .ssao_tex = ssao_tex,
+        .dir_shadow_map = dir_shadow_map,
+        .pos_shadow_atlas = pos_shadow_atlas,
+        .per_frame_cbv = per_frame_cb.GetBufferView().get(),
+        .irradiance_map = frame_packet.irradiance_map.get(),
+        .prefiltered_env_map = frame_packet.prefiltered_env_map.get(),
+        .brdf_integration_map = &ibl_bake_pass_.GetBrdfIntegrationMap(),
+        .background_color = frame_packet.background_color
+      });
 
     // SSR pass
     if (frame_packet.render_settings.ssr_enabled) {
@@ -797,54 +625,6 @@ auto SceneRenderer::GetGamma() const noexcept -> f32 {
 
 auto SceneRenderer::SetGamma(f32 const gamma) noexcept -> void {
   render_settings_.inv_gamma = 1.f / gamma;
-}
-
-
-auto SceneRenderer::EnsureCameraLightingBufferCapacity(
-  wand::GraphicsDevice& device,
-  DeferredReleaseQueue& release_queue,
-  CameraLightingDataBuffer& storage,
-  std::size_t const required_count
-) -> void {
-  if (required_count <= storage.cbvs.size()) {
-    return;
-  }
-
-  auto constexpr stride = RoundToNextMultiple(
-    sizeof(ShaderCameraLightingData),
-    D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
-
-  static_assert(stride <= D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16);
-
-  auto const new_capacity = GrowCapacity(storage.cbvs.size(), required_count);
-
-  if (new_capacity > std::numeric_limits<UINT64>::max() / stride) {
-    throw std::length_error{"Camera lighting buffer size overflow."};
-  }
-
-  auto new_buffer = device.CreateBuffer(wand::BufferDesc{
-    .size = static_cast<UINT64>(new_capacity) * stride,
-    .usage = wand::BufferUsage::kConstantBuffer |
-             wand::BufferUsage::kCopyDestination
-  }, wand::CpuAccess::kNone);
-
-  std::vector<wand::SharedDeviceHandle<wand::BufferView>> new_cbvs;
-  new_cbvs.reserve(new_capacity);
-
-  for (auto i = 0uz; i < new_capacity; ++i) {
-    new_cbvs.emplace_back(device.CreateBufferView(wand::BufferViewDesc{
-      .region = {
-        .offset = i * stride,
-        .size = stride,
-        .stride = 0
-      },
-      .usage = wand::BufferViewUsage::kConstantBuffer
-    }, new_buffer));
-  }
-
-  release_queue.Release(storage.buf);
-  storage.buf = std::move(new_buffer);
-  storage.cbvs = std::move(new_cbvs);
 }
 
 

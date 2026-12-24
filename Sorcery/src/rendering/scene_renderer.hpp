@@ -142,12 +142,6 @@ private:
   };
 
 
-  struct CameraLightingDataBuffer {
-    wand::SharedDeviceHandle<wand::Buffer> buf;
-    std::vector<wand::SharedDeviceHandle<wand::BufferView>> cbvs;
-  };
-
-
   struct EnvironmentLighting {
     // Keeps the source alive so its address, the cache key, cannot be reused by another texture.
     wand::SharedDeviceHandle<wand::Texture> source;
@@ -156,14 +150,6 @@ private:
     std::uint64_t last_used_frame;
   };
 
-
-  static
-  auto EnsureCameraLightingBufferCapacity(
-    wand::GraphicsDevice& device,
-    DeferredReleaseQueue& release_queue,
-    CameraLightingDataBuffer& storage,
-    std::size_t required_count
-  ) -> void;
 
   static
   auto SetPerFrameConstants(
@@ -202,10 +188,6 @@ private:
     MappedStructuredBuffer<ShaderLineGizmoVertexData>{*device_}
   };
   std::array<ConstantBufferAllocator<ShaderPerViewConstants>, kFramesInFlight> per_view_cb_allocator_;
-  std::array<wand::SharedDeviceHandle<wand::BufferView>, kFramesInFlight> light_bufs_;
-  std::array<wand::SharedDeviceHandle<wand::BufferView>, kFramesInFlight> vis_light_bufs_;
-  std::array<CameraLightingDataBuffer, kFramesInFlight> camera_lighting_data_bufs_;
-  std::array<wand::SharedDeviceHandle<wand::BufferView>, kFramesInFlight> pos_shadow_bufs_;
 
   wand::SharedDeviceHandle<wand::Texture> white_tex_;
 
@@ -214,9 +196,6 @@ private:
 
   std::array<ExtractedFrame, kFramesInFlight> frame_packets_;
   PreparedFrame prepared_frame_;
-  std::vector<ShaderLight> shader_lights_;
-  std::vector<ShaderVisibleLight> shader_visible_lights_;
-  std::vector<ShaderPositionalLightShadow> shader_pos_shadows_;
 
   CommonSamplers common_samplers_;
 
