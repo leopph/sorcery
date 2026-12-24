@@ -5,7 +5,6 @@
 #include "rendering/prepared_frame.hpp"
 #include "rendering/render_formats.hpp"
 #include "rendering/temporary_render_target_pool.hpp"
-#include "rendering/view_context.hpp"
 #include "rendering/shaders/shader_interop.h"
 
 #ifndef NDEBUG
@@ -35,7 +34,6 @@ TaaPass::TaaPass(wand::GraphicsDevice& device, TemporaryRenderTargetPool& rt_poo
 auto TaaPass::Record(
   wand::CommandList& cmd,
   RenderFrame const& frame,
-  ViewContext const& view_ctx,
   CommonSamplers const& samplers,
   Input const& input
 ) -> Output {

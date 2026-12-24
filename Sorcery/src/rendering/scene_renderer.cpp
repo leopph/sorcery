@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cassert>
 #include <iterator>
-#include <limits>
 #include <optional>
 #include <random>
 #include <ranges>
@@ -12,7 +11,6 @@
 #include "random.hpp"
 #include "rendering/light_culling.hpp"
 #include "rendering/pipeline_presets.hpp"
-#include "rendering/view_context.hpp"
 #include "rendering/shaders/shader_interop.h"
 #include "rendering/shaders/shadow_filtering_modes.h"
 #include "sorcery/host/app.hpp"
@@ -66,25 +64,6 @@ auto ToShaderShadowFilteringMode(ShadowFilteringMode const mode) -> int {
 
   assert(false && "Invalid shadow filtering mode.");
   return SHADOW_FILTERING_NONE;
-}
-
-
-[[nodiscard]]
-auto GrowCapacity(
-  std::size_t const current,
-  std::size_t const required
-) -> std::size_t {
-  auto capacity = std::max(current, 8uz);
-
-  while (capacity < required) {
-    if (capacity > std::numeric_limits<std::size_t>::max() / 2) {
-      return required;
-    }
-
-    capacity *= 2;
-  }
-
-  return capacity;
 }
 }
 
@@ -350,12 +329,6 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
       .depth_clear_value = DEPTH_CLEAR_VALUE
     }, frame);
 
-    ViewContext const view_ctx{
-      .width = transient_rt_width,
-      .height = transient_rt_height,
-      .per_frame_cb = MakeObserver(per_frame_cb.GetBufferView().get())
-    };
-
     // Command list for the camera
     auto& cam_cmd{frame.AcquireCommandList()};
     cam_cmd.Begin(nullptr);
@@ -385,9 +358,9 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     // SSAO pass
     if (frame_packet.render_settings.ssao_enabled) {
       auto const ssao_output = ssao_pass_.Record(cam_cmd, prepared_cam.view, frame, frame_packet.render_settings.ssao,
-        view_ctx, common_samplers_, {
+        common_samplers_, {
           .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
-          .gbuffer1_tex = gbuffer1_tex,
+          .gbuffer1_tex = gbuffer1_tex
         });
 
       ssao_tex = ssao_output.ssao_tex;
@@ -414,7 +387,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // SSR pass
     if (frame_packet.render_settings.ssr_enabled) {
-      ssr_pass_.Record(cam_cmd, prepared_cam.view, frame, frame_packet.render_settings, view_ctx, common_samplers_, {
+      ssr_pass_.Record(cam_cmd, prepared_cam.view, frame, frame_packet.render_settings, common_samplers_, {
         .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
         .depth_write_tex = depth_tex,
         .color_hdr_tex = hdr_color_tex,
@@ -425,16 +398,17 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // Skybox pass
     if (frame_packet.skybox_cubemap) {
-      skybox_pass_.Record(cam_cmd, prepared_cam.view, view_ctx, common_samplers_, {
+      skybox_pass_.Record(cam_cmd, prepared_cam.view, common_samplers_, {
         .env_map = frame_packet.skybox_cubemap.get(),
         .depth_write_tex = depth_tex,
-        .target_tex = hdr_color_tex
+        .target_tex = hdr_color_tex,
+        .per_frame_cbv = per_frame_cb.GetBufferView().get()
       });
     }
 
     // TAA
 
-    auto const [post_process_input_tex] = taa_pass_.Record(cam_cmd, frame, view_ctx, common_samplers_, {
+    auto const [post_process_input_tex] = taa_pass_.Record(cam_cmd, frame, common_samplers_, {
       .color_hdr_tex = hdr_color_tex,
       .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
       .velocity_tex = velocity_tex,

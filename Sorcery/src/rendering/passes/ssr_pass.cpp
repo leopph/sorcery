@@ -4,8 +4,10 @@
 #include "rendering/pipeline_presets.hpp"
 #include "rendering/render_formats.hpp"
 #include "rendering/render_settings.hpp"
+#include "rendering/render_view.hpp"
 #include "rendering/temporary_render_target_pool.hpp"
 #include "sorcery/host/rendering/render_frame.hpp"
+
 
 #ifndef NDEBUG
 #include "rendering/shaders/generated/Debug/ssr_compose_ps.h"
@@ -68,7 +70,6 @@ auto SsrPass::Record(
   RenderView const& view,
   RenderFrame const& frame,
   RenderSettings const& settings,
-  ViewContext const& view_ctx,
   CommonSamplers const& samplers,
   Input const& input
 ) const -> void {
@@ -88,9 +89,9 @@ auto SsrPass::Record(
   });
 
   auto const ssr_rt_desc = RenderTarget::Desc{
-    .width = view_ctx.width, .height = view_ctx.height, .color_format = settings.color_buffer_format,
-    .depth_stencil_format = std::nullopt, .sample_count = 1, .debug_name = L"SSR RT", .enable_unordered_access = false,
-    .color_clear_value = std::array{0.0f, 0.0f, 0.0f, 1.0f}
+    .width = static_cast<UINT>(view.viewport.Width), .height = static_cast<UINT>(view.viewport.Height),
+    .color_format = settings.color_buffer_format, .depth_stencil_format = std::nullopt, .sample_count = 1,
+    .debug_name = L"SSR RT", .enable_unordered_access = false, .color_clear_value = std::array{0.0f, 0.0f, 0.0f, 1.0f}
   };
 
   auto const ssr_rt = rt_pool_->Acquire(ssr_rt_desc, frame);
@@ -110,9 +111,10 @@ auto SsrPass::Record(
   });
 
   auto const ssr_compose_rt_desc = RenderTarget::Desc{
-    .width = view_ctx.width, .height = view_ctx.height, .color_format = settings.color_buffer_format,
-    .depth_stencil_format = std::nullopt, .sample_count = 1, .debug_name = L"SSR Compose RT",
-    .enable_unordered_access = false, .color_clear_value = std::array{0.0f, 0.0f, 0.0f, 1.0f}
+    .width = static_cast<UINT>(view.viewport.Width), .height = static_cast<UINT>(view.viewport.Height),
+    .color_format = settings.color_buffer_format, .depth_stencil_format = std::nullopt, .sample_count = 1,
+    .debug_name = L"SSR Compose RT", .enable_unordered_access = false,
+    .color_clear_value = std::array{0.0f, 0.0f, 0.0f, 1.0f}
   };
 
   auto const ssr_compose_rt = rt_pool_->Acquire(ssr_compose_rt_desc, frame);

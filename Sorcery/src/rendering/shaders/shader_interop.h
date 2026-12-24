@@ -320,7 +320,6 @@ struct SsaoDrawParams {
   float power;
   int sample_count;
   uint per_view_cb_idx;
-  uint per_frame_cb_idx;
 };
 
 

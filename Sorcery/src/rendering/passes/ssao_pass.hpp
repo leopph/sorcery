@@ -4,15 +4,14 @@
 #include <optional>
 #include <vector>
 
-#include "rendering/render_view.hpp"
-#include "wand/wand.hpp"
+#include <wand/wand.hpp>
 
 #include "rendering/ssao_params.hpp"
-#include "rendering/view_context.hpp"
 #include "sorcery/Math.hpp"
 
 
 namespace sorcery::rendering {
+struct RenderView;
 class RenderFrame;
 class TemporaryRenderTargetPool;
 class DeferredReleaseQueue;
@@ -46,7 +45,6 @@ public:
     RenderView const& view,
     RenderFrame const& frame,
     SsaoParams const& params,
-    ViewContext const& view_ctx,
     CommonSamplers const& samplers,
     Input const& input
   ) const -> Output;

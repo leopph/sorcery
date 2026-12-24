@@ -611,9 +611,6 @@
     <ClInclude Include="src\rendering\passes\ssao_pass.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="src\rendering\view_context.hpp">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="src\rendering\ssao_params.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>

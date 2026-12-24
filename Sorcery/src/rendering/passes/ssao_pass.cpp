@@ -7,6 +7,7 @@
 
 #include "rendering/common_samplers.hpp"
 #include "rendering/pipeline_presets.hpp"
+#include "rendering/render_view.hpp"
 #include "rendering/temporary_render_target_pool.hpp"
 #include "rendering/shaders/shader_interop.h"
 #include "sorcery/rendering/render_target.hpp"
@@ -119,15 +120,12 @@ auto SsaoPass::Record(
   RenderView const& view,
   RenderFrame const& frame,
   SsaoParams const& params,
-  ViewContext const& view_ctx,
   CommonSamplers const& samplers,
   Input const& input
 ) const -> Output {
-  // Anything Extract can replace goes through FrameData, and only immutable state is read from members
-
   auto const ssao_rt = rt_pool_->Acquire(RenderTarget::Desc{
-    .width = view_ctx.width,
-    .height = view_ctx.height,
+    .width = static_cast<UINT>(view.viewport.Width),
+    .height = static_cast<UINT>(view.viewport.Height),
     .color_format = kBufferFormat,
     .depth_stencil_format = std::nullopt,
     .sample_count = 1,
@@ -139,18 +137,20 @@ auto SsaoPass::Record(
   }
 
   cmd.SetPipelineState(*ssao_pso_);
-  cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, noise_tex_idx), *noise_tex_);
-  cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, depth_tex_idx), *input.depth_sample_tex);
-  cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, gbuffer1_tex_idx), *input.gbuffer1_tex);
-  cmd.SetShaderResource(WAND_PARAM(SsaoDrawParams, samp_buf_idx), *samples_buf_);
-  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, point_clamp_samp_idx), samplers.point_clamp.Get());
-  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, point_wrap_samp_idx), samplers.point_wrap.Get());
-  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, radius), params.radius);
-  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, bias), params.bias);
-  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, power), params.power);
-  cmd.SetPipelineParameter(WAND_PARAM(SsaoDrawParams, sample_count), params.sample_count);
-  cmd.SetConstantBuffer(WAND_PARAM(SsaoDrawParams, per_view_cb_idx), *view.cb);
-  cmd.SetConstantBuffer(WAND_PARAM(SsaoDrawParams, per_frame_cb_idx), *view_ctx.per_frame_cb);
+  cmd.SetPipelineParameter(wand::ParamField<SsaoDrawParams>{}, {
+    .noise_tex_idx = cmd.ReferenceShaderResource(*noise_tex_),
+    .depth_tex_idx = cmd.ReferenceShaderResource(*input.depth_sample_tex),
+    .gbuffer1_tex_idx = cmd.ReferenceShaderResource(*input.gbuffer1_tex),
+    .samp_buf_idx = cmd.ReferenceShaderResource(*samples_buf_),
+    .point_clamp_samp_idx = samplers.point_clamp.Get(),
+    .point_wrap_samp_idx = samplers.point_wrap.Get(),
+    .radius = params.radius,
+    .bias = params.bias,
+    .power = params.power,
+    .sample_count = static_cast<int>(params.sample_count),
+    .per_view_cb_idx = cmd.ReferenceConstantBuffer(*view.cb)
+  });
+
   cmd.SetRenderTargets(std::span{
     std::array{static_cast<wand::Texture const*>(ssao_rt->GetColorTex().get())}.data(), 1
   }, nullptr);

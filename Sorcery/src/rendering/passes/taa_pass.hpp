@@ -2,12 +2,11 @@
 
 #include <memory>
 
-#include "wand/wand.hpp"
+#include <wand/wand.hpp>
 
 
 namespace sorcery::rendering {
 class RenderFrame;
-struct ViewContext;
 class TemporaryRenderTargetPool;
 struct PreparedCamera;
 struct CommonSamplers;
@@ -35,7 +34,6 @@ public:
   auto Record(
     wand::CommandList& cmd,
     RenderFrame const& frame,
-    ViewContext const& view_ctx,
     CommonSamplers const& samplers,
     Input const& input
   ) -> Output;

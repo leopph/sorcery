@@ -1,9 +1,6 @@
 #pragma once
 
-#include "rendering/render_view.hpp"
-#include "wand/wand.hpp"
-
-#include "rendering/view_context.hpp"
+#include <wand/wand.hpp>
 
 
 namespace sorcery::rendering {
@@ -11,6 +8,7 @@ class RenderFrame;
 class TemporaryRenderTargetPool;
 struct RenderSettings;
 struct CommonSamplers;
+struct RenderView;
 
 
 class SsrPass {
@@ -37,7 +35,6 @@ public:
     RenderView const& view,
     RenderFrame const& frame,
     RenderSettings const& settings,
-    ViewContext const& view_ctx,
     CommonSamplers const& samplers,
     Input const& input
   ) const -> void;

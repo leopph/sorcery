@@ -1,14 +1,13 @@
 #pragma once
 
-#include "rendering/render_view.hpp"
-#include "wand/wand.hpp"
+#include <wand/wand.hpp>
 
 
 namespace sorcery::rendering {
 class RenderFrame;
 struct RenderSettings;
-struct ViewContext;
 struct CommonSamplers;
+struct RenderView;
 
 
 class SkyboxPass {
@@ -17,6 +16,7 @@ public:
     wand::Texture const* env_map;
     wand::Texture const* depth_write_tex;
     wand::Texture const* target_tex;
+    wand::BufferView const* per_frame_cbv;
   };
 
 
@@ -31,7 +31,6 @@ public:
   auto Record(
     wand::CommandList& cmd,
     RenderView const& view,
-    ViewContext const& view_ctx,
     CommonSamplers const& samplers,
     Input const& input
   ) const -> void;

@@ -4,7 +4,7 @@
 #include "rendering/pipeline_presets.hpp"
 #include "rendering/render_formats.hpp"
 #include "rendering/render_settings.hpp"
-#include "rendering/view_context.hpp"
+#include "rendering/render_view.hpp"
 #include "sorcery/host/rendering/render_frame.hpp"
 
 #ifndef NDEBUG
@@ -44,7 +44,6 @@ auto SkyboxPass::PrepareFrame(RenderFrame& frame, RenderSettings const& settings
 auto SkyboxPass::Record(
   wand::CommandList& cmd,
   RenderView const& view,
-  ViewContext const& view_ctx,
   CommonSamplers const& samplers,
   Input const& input
 ) const -> void {
@@ -52,7 +51,7 @@ auto SkyboxPass::Record(
   cmd.SetRenderTargets(std::span{&input.target_tex, 1}, input.depth_write_tex);
 
   cmd.SetPipelineParameter(wand::ParamField<SkyboxDrawParams>{}, {
-    .per_frame_cb_idx = cmd.ReferenceConstantBuffer(*view_ctx.per_frame_cb),
+    .per_frame_cb_idx = cmd.ReferenceConstantBuffer(*input.per_frame_cbv),
     .per_view_cb_idx = cmd.ReferenceConstantBuffer(*view.cb),
     .cubemap_idx = cmd.ReferenceShaderResource(*input.env_map),
     .samp_idx = samplers.af16_clamp.Get()

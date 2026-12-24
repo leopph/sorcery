@@ -361,7 +361,6 @@
     <ClCompile Include="src\scene\TransformComponent.cpp" />
     <ClInclude Include="include\sorcery\sky_mode.hpp" />
     <ClInclude Include="include\sorcery\util.hpp" />
-    <ClInclude Include="src\rendering\view_context.hpp" />
     <ClInclude Include="src\rendering\camera_setup.hpp" />
     <ClInclude Include="src\vector_stream.hpp" />
     <ClInclude Include="include\sorcery\viewport.hpp" />
