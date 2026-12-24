@@ -8,7 +8,6 @@
 
 #include <wand/wand.hpp>
 
-#include "passes/deferred_lighting_pass.hpp"
 #include "rendering/camera_setup.hpp"
 #include "rendering/common_samplers.hpp"
 #include "rendering/constant_buffer.hpp"
@@ -24,8 +23,10 @@
 #include "rendering/extractors/camera_extractor.hpp"
 #include "rendering/extractors/mesh_extractor.hpp"
 #include "rendering/extractors/skinning_extractor.hpp"
+#include "rendering/passes/deferred_lighting_pass.hpp"
 #include "rendering/passes/gbuffer_pass.hpp"
 #include "rendering/passes/ibl_bake_pass.hpp"
+#include "rendering/passes/post_process_pass.hpp"
 #include "rendering/passes/shadow_pass.hpp"
 #include "rendering/passes/skinning_pass.hpp"
 #include "rendering/passes/skybox_pass.hpp"
@@ -192,7 +193,6 @@ private:
   wand::SharedDeviceHandle<wand::Texture> white_tex_;
 
   wand::SharedDeviceHandle<wand::PipelineState> line_gizmo_pso_;
-  wand::SharedDeviceHandle<wand::PipelineState> post_process_pso_;
 
   std::array<ExtractedFrame, kFramesInFlight> frame_packets_;
   PreparedFrame prepared_frame_;
@@ -217,6 +217,7 @@ private:
   ShadowPass shadow_pass_;
   GbufferPass gbuffer_pass_;
   DeferredLightingPass deferred_lighting_pass_;
+  PostProcessPass post_process_pass_;
 
   std::vector<Vector4> gizmo_colors_;
   std::vector<ShaderLineGizmoVertexData> line_gizmo_vertex_data_;

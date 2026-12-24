@@ -26,13 +26,9 @@
 #ifndef NDEBUG
 #include "rendering/shaders/generated/Debug/gizmos_line_vs.h"
 #include "rendering/shaders/generated/Debug/gizmos_ps.h"
-#include "rendering/shaders/generated/Debug/post_process_ps.h"
-#include "rendering/shaders/generated/Debug/post_process_vs.h"
 #else
 #include "rendering/shaders/generated/Release/gizmos_line_vs.h"
 #include "rendering/shaders/generated/Release/gizmos_ps.h"
-#include "rendering/shaders/generated/Release/post_process_ps.h"
-#include "rendering/shaders/generated/Release/post_process_vs.h"
 #endif
 
 
@@ -122,7 +118,8 @@ SceneRenderer::SceneRenderer(
   ibl_bake_pass_{device},
   shadow_pass_{device, mesh_drawer_},
   gbuffer_pass_{device, rt_pool, mesh_drawer_},
-  deferred_lighting_pass_{device, rt_pool} {
+  deferred_lighting_pass_{device, rt_pool},
+  post_process_pass_{device} {
   white_tex_ = device_->CreateTexture(wand::TextureDesc{
     .dimension = wand::TextureDimension::k2D, .width = 1, .height = 1, .depth_or_array_size = 1, .mip_levels = 1,
     .format = DXGI_FORMAT_R8G8B8A8_UNORM, .sample_count = 1,
@@ -137,15 +134,6 @@ SceneRenderer::SceneRenderer(
     .depth_stencil_state = kDepthStencilDisabled,
     .rt_formats = CD3DX12_RT_FORMAT_ARRAY{D3D12_RT_FORMAT_ARRAY{.RTFormats = {kSdrTargetFormat}, .NumRenderTargets = 1}}
   }, sizeof(GizmoDrawParams) / 4);
-
-  post_process_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
-    .vs = CD3DX12_SHADER_BYTECODE{&g_post_process_vs_bytes, ARRAYSIZE(g_post_process_vs_bytes)},
-    .ps = CD3DX12_SHADER_BYTECODE{&g_post_process_ps_bytes, ARRAYSIZE(g_post_process_ps_bytes)},
-    .depth_stencil_state = kDepthStencilDisabled,
-    .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
-      D3D12_RT_FORMAT_ARRAY{.RTFormats = {kSdrTargetFormat}, .NumRenderTargets = 1}
-    },
-  }, sizeof(PostProcessDrawParams) / 4);
 }
 
 
@@ -455,18 +443,10 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // Post-processing pass
 
-    cam_cmd.SetViewports(std::span{&prepared_cam.view.viewport, 1});
-    cam_cmd.SetScissorRects(std::span{&prepared_cam.view.scissor, 1});
-
-    cam_cmd.SetPipelineState(*post_process_pso_);
-    cam_cmd.SetShaderResource(WAND_PARAM(PostProcessDrawParams, in_tex_idx), *post_process_input_tex);
-    cam_cmd.SetPipelineParameter(WAND_PARAM(PostProcessDrawParams, inv_gamma),
-      frame_packet.render_settings.inv_gamma);
-    cam_cmd.SetPipelineParameter(WAND_PARAM(PostProcessDrawParams, bi_clamp_samp_idx), common_samplers_.bi_clamp.Get());
-    cam_cmd.SetRenderTargets(std::span{
-      std::array{static_cast<wand::Texture const*>(prepared_cam.rt->GetColorTex().get())}.data(), 1
-    }, nullptr);
-    cam_cmd.DrawInstanced(3, 1, 0, 0);
+    post_process_pass_.Record(cam_cmd, prepared_cam.view, common_samplers_, frame_packet.render_settings, {
+      .in_tex = post_process_input_tex,
+      .out_tex = prepared_cam.rt->GetColorTex().get()
+    });
 
     // Gizmo pass
 

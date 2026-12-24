@@ -169,6 +169,7 @@
     <ClCompile Include="src\rendering\passes\deferred_lighting_pass.cpp" />
     <ClCompile Include="src\rendering\passes\gbuffer_pass.cpp" />
     <ClCompile Include="src\rendering\passes\ibl_bake_pass.cpp" />
+    <ClCompile Include="src\rendering\passes\post_process_pass.cpp" />
     <ClCompile Include="src\rendering\passes\shadow_pass.cpp" />
     <ClCompile Include="src\rendering\passes\skinning_pass.cpp" />
     <ClCompile Include="src\rendering\passes\skybox_pass.cpp" />
@@ -272,6 +273,7 @@
     <ClInclude Include="src\rendering\passes\deferred_lighting_pass.hpp" />
     <ClInclude Include="src\rendering\passes\gbuffer_pass.hpp" />
     <ClInclude Include="src\rendering\passes\ibl_bake_pass.hpp" />
+    <ClInclude Include="src\rendering\passes\post_process_pass.hpp" />
     <ClInclude Include="src\rendering\passes\shadow_pass.hpp" />
     <ClInclude Include="src\rendering\passes\skinning_pass.hpp" />
     <ClInclude Include="src\rendering\passes\skybox_pass.hpp" />
