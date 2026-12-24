@@ -30,9 +30,6 @@
 #include "rendering/shaders/generated/Debug/deferred_lighting_ps.h"
 #include "rendering/shaders/generated/Debug/deferred_lighting_vs.h"
 #include "rendering/shaders/generated/Debug/depth_resolve_cs.h"
-#include "rendering/shaders/generated/Debug/gbuffer_velocity_as.h"
-#include "rendering/shaders/generated/Debug/gbuffer_velocity_ms.h"
-#include "rendering/shaders/generated/Debug/gbuffer_velocity_ps.h"
 #include "rendering/shaders/generated/Debug/gizmos_line_vs.h"
 #include "rendering/shaders/generated/Debug/gizmos_ps.h"
 #include "rendering/shaders/generated/Debug/post_process_ps.h"
@@ -41,9 +38,6 @@
 #include "rendering/shaders/generated/Release/deferred_lighting_ps.h"
 #include "rendering/shaders/generated/Release/deferred_lighting_vs.h"
 #include "rendering/shaders/generated/Release/depth_resolve_cs.h"
-#include "rendering/shaders/generated/Release/gbuffer_velocity_as.h"
-#include "rendering/shaders/generated/Release/gbuffer_velocity_ms.h"
-#include "rendering/shaders/generated/Release/gbuffer_velocity_ps.h"
 #include "rendering/shaders/generated/Release/gizmos_line_vs.h"
 #include "rendering/shaders/generated/Release/gizmos_ps.h"
 #include "rendering/shaders/generated/Release/post_process_ps.h"
@@ -174,7 +168,8 @@ SceneRenderer::SceneRenderer(
   taa_pass_{device, rt_pool},
   skybox_pass_{device},
   ibl_bake_pass_{device},
-  shadow_pass_{device, mesh_drawer_} {
+  shadow_pass_{device, mesh_drawer_},
+  gbuffer_pass_{device, rt_pool, mesh_drawer_} {
   white_tex_ = device_->CreateTexture(wand::TextureDesc{
     .dimension = wand::TextureDimension::k2D, .width = 1, .height = 1, .depth_or_array_size = 1, .mip_levels = 1,
     .format = DXGI_FORMAT_R8G8B8A8_UNORM, .sample_count = 1,
@@ -193,19 +188,6 @@ SceneRenderer::SceneRenderer(
     .depth_stencil_state = kDepthStencilDisabled,
     .rt_formats = CD3DX12_RT_FORMAT_ARRAY{D3D12_RT_FORMAT_ARRAY{.RTFormats = {kSdrTargetFormat}, .NumRenderTargets = 1}}
   }, sizeof(GizmoDrawParams) / 4);
-
-  gbuffer_velocity_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
-    .ps = CD3DX12_SHADER_BYTECODE{&g_gbuffer_velocity_ps_bytes, ARRAYSIZE(g_gbuffer_velocity_ps_bytes)},
-    .as = CD3DX12_SHADER_BYTECODE{&g_gbuffer_velocity_as_bytes, ARRAYSIZE(g_gbuffer_velocity_as_bytes)},
-    .ms = CD3DX12_SHADER_BYTECODE{&g_gbuffer_velocity_ms_bytes, ARRAYSIZE(g_gbuffer_velocity_ms_bytes)},
-    .depth_stencil_state = kDepthStencilWrite, .ds_format = kDepthFormat,
-    .rt_formats = CD3DX12_RT_FORMAT_ARRAY{
-      D3D12_RT_FORMAT_ARRAY{
-        .RTFormats = {kGbuffer0Format, kGbuffer1Format, kGbuffer2Format, kGbuffer3Format, kVelocityFormat},
-        .NumRenderTargets = 5
-      }
-    }
-  }, sizeof(GBufferDrawParams) / 4);
 
   post_process_pso_ = device_->CreatePipelineState(wand::PipelineDesc{
     .vs = CD3DX12_SHADER_BYTECODE{&g_post_process_vs_bytes, ARRAYSIZE(g_post_process_vs_bytes)},
@@ -541,10 +523,6 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
   for (auto const [cam_idx, prepared_cam] : std::views::enumerate(prepared_frame_.cameras)) {
     // Compute render target dimensions
 
-    auto const& target_rt_desc = prepared_cam.rt->GetDesc();
-    auto const target_rt_width = target_rt_desc.width;
-    auto const target_rt_height = target_rt_desc.height;
-
     auto const transient_rt_width = static_cast<UINT>(prepared_cam.view.viewport.Width);
     auto const transient_rt_height = static_cast<UINT>(prepared_cam.view.viewport.Height);
 
@@ -558,54 +536,19 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // Allocate render targets
 
-    RenderTarget::Desc const depth_rt_desc{
-      target_rt_width, target_rt_height, std::nullopt, kDepthFormat, 1, L"Camera Depth RenderTarget", false,
-      {0.0f, 0.0f, 0.0f, 0.0f}, DEPTH_CLEAR_VALUE
-    };
+    auto const color_hdr_rt = rt_pool_->Acquire({
+      .width = transient_rt_width, .height = transient_rt_height,
+      .color_format = frame_packet.render_settings.color_buffer_format, .depth_stencil_format = std::nullopt,
+      .sample_count = 1, .debug_name = L"Camera HDR RenderTarget", .enable_unordered_access = true,
+      .color_clear_value = frame_packet.background_color
+    }, frame);
 
-    RenderTarget::Desc const depth_sample_rt_desc{
-      target_rt_width, target_rt_height, std::nullopt, kDepthFormat, 1, L"Camera Depth Sample RenderTarget", false,
-      {0.0f, 0.0f, 0.0f, 0.0f}, DEPTH_CLEAR_VALUE
-    };
-
-    RenderTarget::Desc const gbuffer0_rt_desc{
-      transient_rt_width, transient_rt_height, kGbuffer0Format, std::nullopt, 1,
-      L"Camera GBuffer0 RenderTarget", false, {0.0f, 0.0f, 0.0f, 0.0f}
-    };
-
-    RenderTarget::Desc const gbuffer1_rt_desc{
-      transient_rt_width, transient_rt_height, kGbuffer1Format, std::nullopt, 1,
-      L"Camera GBuffer1 RenderTarget", false, {0.0f, 0.0f, 0.0f, 0.0f}
-    };
-
-    RenderTarget::Desc const gbuffer2_rt_desc{
-      transient_rt_width, transient_rt_height, kGbuffer2Format, std::nullopt, 1,
-      L"Camera GBuffer2 RenderTarget", false, {0.0f, 0.0f, 0.0f, 0.0f}
-    };
-
-    RenderTarget::Desc const gbuffer3_rt_desc{
-      transient_rt_width, transient_rt_height, kGbuffer3Format, std::nullopt, 1,
-      L"Camera GBuffer3 RenderTarget", false, {0.0f, 0.0f, 0.0f, 0.0f}
-    };
-
-    RenderTarget::Desc const velocity_rt_desc{
-      transient_rt_width, transient_rt_height, kVelocityFormat, std::nullopt, 1,
-      L"Camera Velocity RenderTarget", true, {0.0f, 0.0f, 0.0f, 0.0f}
-    };
-
-    RenderTarget::Desc const color_hdr_rt_desc{
-      transient_rt_width, transient_rt_height, frame_packet.render_settings.color_buffer_format, std::nullopt,
-      1, L"Camera HDR RenderTarget", true, frame_packet.background_color
-    };
-
-    auto const depth_rt = rt_pool_->Acquire(depth_rt_desc, frame);
-    auto const depth_sample_rt = rt_pool_->Acquire(depth_sample_rt_desc, frame);
-    auto const gbuffer0_rt = rt_pool_->Acquire(gbuffer0_rt_desc, frame);
-    auto const gbuffer1_rt = rt_pool_->Acquire(gbuffer1_rt_desc, frame);
-    auto const gbuffer2_rt = rt_pool_->Acquire(gbuffer2_rt_desc, frame);
-    auto const gbuffer3_rt = rt_pool_->Acquire(gbuffer3_rt_desc, frame);
-    auto const velocity_rt = rt_pool_->Acquire(velocity_rt_desc, frame);
-    auto const color_hdr_rt = rt_pool_->Acquire(color_hdr_rt_desc, frame);
+    auto const depth_sample_rt = rt_pool_->Acquire({
+      .width = transient_rt_width, .height = transient_rt_height, .color_format = std::nullopt,
+      .depth_stencil_format = kDepthFormat, .sample_count = 1, .debug_name = L"Camera Depth Sample RenderTarget",
+      .enable_unordered_access = false, .color_clear_value = {0.0f, 0.0f, 0.0f, 0.0f},
+      .depth_clear_value = DEPTH_CLEAR_VALUE
+    }, frame);
 
     ViewContext const view_ctx{
       .width = transient_rt_width,
@@ -629,47 +572,22 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     // GBuffer and velocity pass
 
-    cam_cmd.SetPipelineState(*gbuffer_velocity_pso_);
-
-    std::array<wand::Texture const*, 5> const gbuffer_velocity_textures{
-      gbuffer0_rt->GetColorTex().get(), gbuffer1_rt->GetColorTex().get(), gbuffer2_rt->GetColorTex().get(),
-      gbuffer3_rt->GetColorTex().get(), velocity_rt->GetColorTex().get()
-    };
-    cam_cmd.SetRenderTargets(std::span{gbuffer_velocity_textures},
-      depth_rt->GetDepthStencilTex().get());
-
-    cam_cmd.ClearRenderTarget(*gbuffer0_rt->GetColorTex(), std::array{0.0f, 0.0f, 0.0f, 0.0f}, {});
-    cam_cmd.ClearRenderTarget(*gbuffer1_rt->GetColorTex(), std::array{0.0f, 0.0f, 0.0f, 0.0f}, {});
-    cam_cmd.ClearRenderTarget(*gbuffer2_rt->GetColorTex(), std::array{0.0f, 0.0f, 0.0f, 0.0f}, {});
-    cam_cmd.ClearRenderTarget(*gbuffer3_rt->GetColorTex(), std::array{0.0f, 0.0f, 0.0f, 0.0f}, {});
-    cam_cmd.ClearRenderTarget(*velocity_rt->GetColorTex(), std::array{0.0f, 0.0f, 0.0f, 0.0f}, {});
-    cam_cmd.ClearDepthStencil(*depth_rt->GetDepthStencilTex(), D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR_VALUE, 0, {});
-
-    cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, mtl_samp_idx), common_samplers_.af16_wrap.Get());
-    cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, jitter_x),
-      prepared_cam.jitter_ndc[0]);
-    cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, jitter_y),
-      prepared_cam.jitter_ndc[1]);
-    cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, prev_jitter_x),
-      prepared_cam.prev_jitter_ndc[0]);
-    cam_cmd.SetPipelineParameter(WAND_PARAM(GBufferDrawParams, prev_jitter_y),
-      prepared_cam.prev_jitter_ndc[1]);
-
-    mesh_drawer_.DrawMeshes(frame_packet.mesh_instances, prepared_cam.view, cam_cmd);
+    auto const [gbuffer0_tex, gbuffer1_tex, gbuffer2_tex, gbuffer3_tex, velocity_tex, depth_tex] = gbuffer_pass_.Record(
+      cam_cmd, frame, common_samplers_, frame_packet.mesh_instances, prepared_cam);
 
     // Duplicate depth texture so that we can sample it and use it for depth test at the same time.
     // This is only a workaround, the ideal would be to transition the depth texture to a simultaneous
     // shader reource/depth read state, but the current architecture doesn't allow that.
-    cam_cmd.CopyTexture(*depth_sample_rt->GetDepthStencilTex(), *depth_rt->GetDepthStencilTex());
+    cam_cmd.CopyTexture(*depth_sample_rt->GetDepthStencilTex(), *depth_tex);
 
-    auto ssao_tex = MakeObserver(white_tex_.get());
+    auto ssao_tex = static_cast<wand::Texture const*>(white_tex_.get());
 
     // SSAO pass
     if (frame_packet.render_settings.ssao_enabled) {
       auto const ssao_output = ssao_pass_.Record(cam_cmd, prepared_cam.view, frame, frame_packet.render_settings.ssao,
         view_ctx, common_samplers_, {
-          .depth_sample_tex = MakeObserver(depth_sample_rt->GetDepthStencilTex().get()),
-          .gbuffer1_tex = MakeObserver(gbuffer1_rt->GetColorTex().get()),
+          .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
+          .gbuffer1_tex = gbuffer1_tex,
         });
 
       ssao_tex = ssao_output.ssao_tex;
@@ -678,14 +596,10 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     // Deferred lighting pass
 
     cam_cmd.SetPipelineState(*deferred_lighting_pso_);
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer0_idx),
-      *gbuffer0_rt->GetColorTex());
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer1_idx),
-      *gbuffer1_rt->GetColorTex());
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer2_idx),
-      *gbuffer2_rt->GetColorTex());
-    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer3_idx),
-      *gbuffer3_rt->GetColorTex());
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer0_idx), *gbuffer0_tex);
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer1_idx), *gbuffer1_tex);
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer2_idx), *gbuffer2_tex);
+    cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, gbuffer3_idx), *gbuffer3_tex);
     cam_cmd.SetShaderResource(WAND_PARAM(DeferredLightingDrawParams, depth_tex_idx),
       *depth_sample_rt->GetDepthStencilTex());
 
@@ -754,7 +668,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
     cam_cmd.SetRenderTargets(std::span{
       std::array{static_cast<wand::Texture const*>(color_hdr_rt->GetColorTex().get())}.data(), 1
-    }, depth_rt->GetDepthStencilTex().get());
+    }, depth_tex);
     cam_cmd.ClearRenderTarget(*color_hdr_rt->GetColorTex(), frame_packet.background_color, {});
 
     cam_cmd.DrawInstanced(3, 1, 0, 0);
@@ -763,10 +677,10 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     if (frame_packet.render_settings.ssr_enabled) {
       ssr_pass_.Record(cam_cmd, prepared_cam.view, frame, frame_packet.render_settings, view_ctx, common_samplers_, {
         .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
-        .depth_write_tex = depth_rt->GetDepthStencilTex().get(),
+        .depth_write_tex = depth_tex,
         .color_hdr_tex = color_hdr_rt->GetColorTex().get(),
-        .gbuffer1_tex = gbuffer1_rt->GetColorTex().get(),
-        .gbuffer2_tex = gbuffer2_rt->GetColorTex().get()
+        .gbuffer1_tex = gbuffer1_tex,
+        .gbuffer2_tex = gbuffer2_tex
       });
     }
 
@@ -774,7 +688,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     if (frame_packet.skybox_cubemap) {
       skybox_pass_.Record(cam_cmd, prepared_cam.view, view_ctx, common_samplers_, {
         .env_map = frame_packet.skybox_cubemap.get(),
-        .depth_write_tex = depth_rt->GetDepthStencilTex().get(),
+        .depth_write_tex = depth_tex,
         .target_tex = color_hdr_rt->GetColorTex().get()
       });
     }
@@ -784,7 +698,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
     auto const [post_process_input_tex] = taa_pass_.Record(cam_cmd, frame, view_ctx, common_samplers_, {
       .color_hdr_tex = color_hdr_rt->GetColorTex().get(),
       .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
-      .velocity_tex = velocity_rt->GetColorTex().get(),
+      .velocity_tex = velocity_tex,
       .cam = &prepared_cam
     });
 

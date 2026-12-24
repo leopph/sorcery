@@ -178,7 +178,7 @@ auto SsaoPass::Record(
   cmd.DrawInstanced(3, 1, 0, 0);
 
   return Output{
-    .ssao_tex = MakeObserver(ssao_blur_rt->GetColorTex().get())
+    .ssao_tex = ssao_blur_rt->GetColorTex().get()
   };
 }
 

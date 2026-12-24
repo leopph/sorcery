@@ -16,11 +16,11 @@ struct CommonSamplers;
 class SsrPass {
 public:
   struct Input {
-    wand::Texture* depth_sample_tex;
-    wand::Texture* depth_write_tex;
-    wand::Texture* color_hdr_tex;
-    wand::Texture* gbuffer1_tex;
-    wand::Texture* gbuffer2_tex;
+    wand::Texture const* depth_sample_tex;
+    wand::Texture const* depth_write_tex;
+    wand::Texture const* color_hdr_tex;
+    wand::Texture const* gbuffer1_tex;
+    wand::Texture const* gbuffer2_tex;
   };
 
 

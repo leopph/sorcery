@@ -26,7 +26,6 @@ public:
   };
 
 
-  explicit
   ShadowPass(wand::GraphicsDevice& device, MeshDrawer& mesh_drawer);
 
   [[nodiscard]]
@@ -37,7 +36,7 @@ public:
     CameraShadows const& cam_shadows,
     std::uint32_t cascade_count,
     std::span<PreparedPositionalShadow const> pos_shadows
-  ) -> Output;
+  ) const -> Output;
 
 private:
   auto RecordDirectionalShadows(
@@ -46,21 +45,21 @@ private:
     std::span<MeshInstance const> instances,
     PreparedDirectionalShadows const& shadows,
     std::uint32_t cascade_count
-  ) -> void;
+  ) const -> void;
 
   auto RecordPositionalShadows(
     wand::CommandList& cmd,
     CommonSamplers const& samplers,
     std::span<MeshInstance const> instances,
     std::span<PreparedPositionalShadow const> shadows
-  ) -> void;
+  ) const -> void;
 
   auto RecordShadowPass(
     std::span<MeshInstance const> instances,
     RenderView const& view,
     std::uint32_t rt_idx,
     wand::CommandList& cmd
-  ) -> void;
+  ) const -> void;
 
   wand::SharedDeviceHandle<wand::PipelineState> pso_;
   MeshDrawer* mesh_drawer_;

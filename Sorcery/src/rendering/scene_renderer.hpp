@@ -16,8 +16,6 @@
 #include "rendering/render_formats.hpp"
 #include "rendering/render_settings.hpp"
 #include "rendering/scene_snapshot.hpp"
-#include "rendering/shadow_atlas.hpp"
-#include "rendering/shadow_map_array.hpp"
 #include "rendering/shadow_setup.hpp"
 #include "rendering/ssao_params.hpp"
 #include "rendering/structured_buffer.hpp"
@@ -25,6 +23,7 @@
 #include "rendering/extractors/camera_extractor.hpp"
 #include "rendering/extractors/mesh_extractor.hpp"
 #include "rendering/extractors/skinning_extractor.hpp"
+#include "rendering/passes/gbuffer_pass.hpp"
 #include "rendering/passes/ibl_bake_pass.hpp"
 #include "rendering/passes/shadow_pass.hpp"
 #include "rendering/passes/skinning_pass.hpp"
@@ -213,7 +212,6 @@ private:
 
   wand::SharedDeviceHandle<wand::PipelineState> depth_resolve_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> line_gizmo_pso_;
-  wand::SharedDeviceHandle<wand::PipelineState> gbuffer_velocity_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> deferred_lighting_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> post_process_pso_;
 
@@ -241,6 +239,7 @@ private:
   SkyboxPass skybox_pass_;
   IblBakePass ibl_bake_pass_;
   ShadowPass shadow_pass_;
+  GbufferPass gbuffer_pass_;
 
   std::vector<Vector4> gizmo_colors_;
   std::vector<ShaderLineGizmoVertexData> line_gizmo_vertex_data_;

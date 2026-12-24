@@ -55,7 +55,7 @@ auto ShadowPass::Record(
   CameraShadows const& cam_shadows,
   std::uint32_t const cascade_count,
   std::span<PreparedPositionalShadow const> const pos_shadows
-) -> Output {
+) const -> Output {
   if (cam_shadows.dir_shadows) {
     RecordDirectionalShadows(cmd, samplers, instances, *cam_shadows.dir_shadows, cascade_count);
   }
@@ -77,7 +77,7 @@ auto ShadowPass::RecordDirectionalShadows(
   std::span<MeshInstance const> const instances,
   PreparedDirectionalShadows const& shadows,
   std::uint32_t const cascade_count
-) -> void {
+) const -> void {
   cmd.SetPipelineState(*pso_);
   cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, samp_idx), samplers.af16_wrap.Get());
   cmd.SetRenderTargets({}, dir_shadow_map_arr_->GetTex().get());
@@ -94,7 +94,7 @@ auto ShadowPass::RecordPositionalShadows(
   CommonSamplers const& samplers,
   std::span<MeshInstance const> const instances,
   std::span<PreparedPositionalShadow const> const shadows
-) -> void {
+) const -> void {
   cmd.SetPipelineState(*pso_);
   cmd.SetPipelineParameter(WAND_PARAM(DepthOnlyDrawParams, samp_idx), samplers.af16_wrap.Get());
   cmd.SetRenderTargets({}, pos_shadow_atlas_->GetTex().get());
@@ -115,7 +115,7 @@ auto ShadowPass::RecordShadowPass(
   RenderView const& view,
   std::uint32_t const rt_idx,
   wand::CommandList& cmd
-) -> void {
+) const -> void {
   cmd.SetViewports(std::span{&view.viewport, 1});
   cmd.SetScissorRects(std::span{&view.scissor, 1});
 

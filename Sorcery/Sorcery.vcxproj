@@ -166,6 +166,7 @@
     <ClCompile Include="src\rendering\extractors\camera_extractor.cpp" />
     <ClCompile Include="src\rendering\light_culling.cpp" />
     <ClCompile Include="src\rendering\mesh_drawer.cpp" />
+    <ClCompile Include="src\rendering\passes\gbuffer_pass.cpp" />
     <ClCompile Include="src\rendering\passes\ibl_bake_pass.cpp" />
     <ClCompile Include="src\rendering\passes\shadow_pass.cpp" />
     <ClCompile Include="src\rendering\passes\skinning_pass.cpp" />
@@ -267,6 +268,7 @@
     <ClInclude Include="src\rendering\extractors\camera_extractor.hpp" />
     <ClInclude Include="src\rendering\light_culling.hpp" />
     <ClInclude Include="src\rendering\mesh_drawer.hpp" />
+    <ClInclude Include="src\rendering\passes\gbuffer_pass.hpp" />
     <ClInclude Include="src\rendering\passes\ibl_bake_pass.hpp" />
     <ClInclude Include="src\rendering\passes\shadow_pass.hpp" />
     <ClInclude Include="src\rendering\passes\skinning_pass.hpp" />

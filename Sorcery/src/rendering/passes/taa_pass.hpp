@@ -16,15 +16,15 @@ struct CommonSamplers;
 class TaaPass {
 public:
   struct Input {
-    wand::Texture* color_hdr_tex;
-    wand::Texture* depth_sample_tex;
-    wand::Texture* velocity_tex;
+    wand::Texture const* color_hdr_tex;
+    wand::Texture const* depth_sample_tex;
+    wand::Texture const* velocity_tex;
     PreparedCamera const* cam;
   };
 
 
   struct Output {
-    wand::Texture* out;
+    wand::Texture const* out;
   };
 
 

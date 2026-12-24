@@ -10,7 +10,6 @@
 #include "rendering/ssao_params.hpp"
 #include "rendering/view_context.hpp"
 #include "sorcery/Math.hpp"
-#include "sorcery/observer_ptr.hpp"
 
 
 namespace sorcery::rendering {
@@ -23,13 +22,13 @@ struct CommonSamplers;
 class SsaoPass {
 public:
   struct Input {
-    ObserverPtr<wand::Texture> depth_sample_tex;
-    ObserverPtr<wand::Texture> gbuffer1_tex;
+    wand::Texture const* depth_sample_tex;
+    wand::Texture const* gbuffer1_tex;
   };
 
 
   struct Output {
-    ObserverPtr<wand::Texture> ssao_tex;
+    wand::Texture const* ssao_tex;
   };
 
 
@@ -56,8 +55,8 @@ private:
   static
   auto GenerateSamples(uint32_t sample_count) -> std::vector<Vector4>;
 
-  ObserverPtr<wand::GraphicsDevice> device_;
-  ObserverPtr<TemporaryRenderTargetPool> rt_pool_;
+  wand::GraphicsDevice* device_;
+  TemporaryRenderTargetPool* rt_pool_;
 
   wand::SharedDeviceHandle<wand::PipelineState> ssao_pso_;
   wand::SharedDeviceHandle<wand::PipelineState> blur_pso_;
