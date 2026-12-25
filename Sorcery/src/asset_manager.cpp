@@ -192,7 +192,7 @@ auto AssetManager::CreateDefaultAssets() -> void {
     cube_data.bounds = cube_data.submeshes[0].bounds;
     cube_data.idx32 = true;
 
-    cube_mesh_ = std::make_unique<Mesh>(cube_data, CpuResidencyPolicy::kReleaseAfterUpload);
+    cube_mesh_ = std::make_unique<Mesh>(cube_data, CpuResidencyPolicy::kKeepResident);
     cube_mesh_->SetAssetId(cube_mesh_asset_id_);
     cube_mesh_->SetName("Cube");
     default_assets_.emplace_back(cube_mesh_.get());
@@ -223,7 +223,7 @@ auto AssetManager::CreateDefaultAssets() -> void {
     plane_data.bounds = plane_data.submeshes[0].bounds;
     plane_data.idx32 = true;
 
-    plane_mesh_ = std::make_unique<Mesh>(plane_data, CpuResidencyPolicy::kReleaseAfterUpload);
+    plane_mesh_ = std::make_unique<Mesh>(plane_data, CpuResidencyPolicy::kKeepResident);
     plane_mesh_->SetAssetId(plane_mesh_asset_id_);
     plane_mesh_->SetName("Plane");
     default_assets_.emplace_back(plane_mesh_.get());
@@ -253,7 +253,7 @@ auto AssetManager::CreateDefaultAssets() -> void {
     sphere_data.bounds = sphere_data.submeshes[0].bounds;
     sphere_data.idx32 = true;
 
-    sphere_mesh_ = std::make_unique<Mesh>(sphere_data, CpuResidencyPolicy::kReleaseAfterUpload);
+    sphere_mesh_ = std::make_unique<Mesh>(sphere_data, CpuResidencyPolicy::kKeepResident);
     sphere_mesh_->SetAssetId(sphere_mesh_asset_id_);
     sphere_mesh_->SetName("Sphere");
     default_assets_.emplace_back(sphere_mesh_.get());
@@ -666,7 +666,7 @@ auto AssetManager::LoadMesh(std::span<std::byte const> const bytes) -> std::uniq
 
   assert(cur_bytes.empty());
 
-  return std::make_unique<Mesh>(std::move(mesh_data), CpuResidencyPolicy::kReleaseAfterUpload);
+  return std::make_unique<Mesh>(std::move(mesh_data), CpuResidencyPolicy::kKeepResident);
 }
 
 
