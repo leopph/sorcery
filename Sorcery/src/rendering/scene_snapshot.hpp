@@ -5,6 +5,7 @@
 
 #include "wand/wand.hpp"
 
+#include "sorcery/Bounds.hpp"
 #include "sorcery/Math.hpp"
 #include "sorcery/viewport.hpp"
 #include "sorcery/host/rendering/view_history_key.hpp"
@@ -40,7 +41,8 @@ struct MeshInstance {
   Matrix4 local_to_world_mtx;
   Matrix4 prev_local_to_world_mtx;
   float max_abs_scaling;
-  bool disable_meshlet_culling;
+  bool disable_culling;
+  AABB bounds_ws;
 };
 
 

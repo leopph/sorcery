@@ -53,10 +53,14 @@ auto MeshDrawer::DrawMeshes(
   });
 
   for (auto const& inst : instances) {
+    if (!inst.disable_culling && !view.frustum_ws.Intersects(inst.bounds_ws)) {
+      continue;
+    }
+
     auto const cb_alloc = cb_allocators_[frame_idx_].Allocate();
 
     SetPerInstanceConstants(*cb_alloc.data, inst.local_to_world_mtx, view.view_mtx, view.proj_mtx,
-      inst.prev_local_to_world_mtx, inst.max_abs_scaling, inst.disable_meshlet_culling);
+      inst.prev_local_to_world_mtx, inst.max_abs_scaling, inst.disable_culling);
 
     cmd.SetPipelineParameter(WAND_PARAM(MeshDrawParams, instance), {
       .pos_buf_srv = cmd.ReferenceShaderResource(*inst.streams.pos),

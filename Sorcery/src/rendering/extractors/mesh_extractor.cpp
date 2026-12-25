@@ -61,7 +61,7 @@ auto MeshExtractor::Extract(
 
     // Add the intance to the packet
     out.emplace_back(&render_mesh, streams, inst_state.materials, local_to_world_mtx,
-      inst_state.prev_frame_transform, max_abs_scale, false);
+      inst_state.prev_frame_transform, max_abs_scale, false, mesh->GetBounds().Transform(local_to_world_mtx));
 
     // Update the previous frame transform.
     inst_state.prev_frame_transform = local_to_world_mtx;
@@ -101,7 +101,7 @@ auto MeshExtractor::Extract(
 
       // Add the intance to the packet with static streams
       out.emplace_back(&render_mesh, streams, inst_state.materials, local_to_world_mtx, inst_state.prev_frame_transform,
-        max_abs_scale, false);
+        max_abs_scale, false, mesh->GetBounds().Transform(local_to_world_mtx));
       // Update the previous frame transform.
       inst_state.prev_frame_transform = local_to_world_mtx;
       continue;
@@ -123,7 +123,7 @@ auto MeshExtractor::Extract(
 
     // Add the intance to the packet with skinned streams
     out.emplace_back(&render_mesh, streams, inst_state.materials, local_to_world_mtx, inst_state.prev_frame_transform,
-      max_abs_scale, true);
+      max_abs_scale, true, AABB{} /* TODO add proper bounds for skinned meshes */);
 
     // Update the previous frame transform.
     inst_state.prev_frame_transform = local_to_world_mtx;
