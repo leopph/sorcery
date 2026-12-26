@@ -124,20 +124,16 @@ auto Frustum::Intersects(AABB const& aabb) const noexcept -> bool {
 
   //return false;
 
-  auto intersects{true};
+  for (auto const& p : planes_) {
+    auto const x = p[0] >= 0 ? aabb.max[0] : aabb.min[0];
+    auto const y = p[1] >= 0 ? aabb.max[1] : aabb.min[1];
+    auto const z = p[2] >= 0 ? aabb.max[2] : aabb.min[2];
 
-  auto const aabbVertices{aabb.CalculateVertices()};
-
-  for (auto const& plane : planes_) {
-    auto distance{std::numeric_limits<float>::lowest()};
-
-    for (auto const& vertex : aabbVertices) {
-      distance = std::max(distance, Dot(plane, Vector4{vertex, 1.0F}));
+    if (p[0] * x + p[1] * y + p[2] * z + p[3] < 0) {
+      return false;
     }
-
-    intersects = intersects && distance >= 0;
   }
 
-  return intersects;
+  return true;
 }
 }
