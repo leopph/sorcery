@@ -44,7 +44,7 @@ auto EditorDrawerRegistry::DrawAs(rttr::type const& type, T& obj, bool allow_edi
       DrawReflectedProperties(type, obj, allow_edit, changed,
         [&handled_type = *it](rttr::property const& prop) {
           auto const declaring = prop.get_declaring_type();
-          return declaring.is_valid() && declaring.is_derived_from(handled_type);
+          return declaring.is_valid() && declaring != handled_type && declaring.is_derived_from(handled_type);
         });
 
       return;

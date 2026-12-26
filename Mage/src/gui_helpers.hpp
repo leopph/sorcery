@@ -10,8 +10,8 @@
 
 #include "sorcery/Object.hpp"
 #include "sorcery/object_ptr.hpp"
-#include "sorcery/host/assets/asset_manager.hpp"
 #include "sorcery/assets/Asset.hpp"
+#include "sorcery/host/assets/asset_manager.hpp"
 
 
 namespace sorcery::mage {
@@ -33,7 +33,7 @@ public:
   [[nodiscard]] auto Draw(ObjectPtr<T>& target_obj, bool allow_null = true) noexcept -> bool;
 
 private:
-  using StoredType = std::conditional_t<std::derived_from<T, Asset>, AssetManager::AssetInfo, ObserverPtr<T>>;
+  using StoredType = std::conditional_t<std::derived_from<T, Asset>, AssetManager::AssetInfo, ObjectPtr<T>>;
 
   auto QueryObjects(bool insert_null) noexcept -> void;
 
@@ -68,6 +68,11 @@ auto DrawReflectedProperties(T& obj, bool allow_edit, bool& changed, Predicate&&
 
 template<typename T, typename Predicate>
 auto DrawReflectedProperties(rttr::type const& type, T& obj, bool allow_edit, bool& changed, Predicate&& pred) -> void;
+
+
+namespace detail {
+auto DrawReflectedProperty(rttr::instance const& obj, rttr::property prop, bool allow_edit, bool& changed) -> void;
+}
 }
 
 
