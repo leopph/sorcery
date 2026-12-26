@@ -94,6 +94,7 @@ SceneRenderer::SceneRenderer(
   ssr_pass_{device, rt_pool},
   taa_pass_{device, rt_pool},
   skybox_pass_{device},
+  height_fog_pass_{device},
   ibl_bake_pass_{device},
   shadow_pass_{device, mesh_drawer_},
   gbuffer_pass_{device, rt_pool, mesh_drawer_},
@@ -174,9 +175,19 @@ auto SceneRenderer::ExtractFrame(RenderFrame& frame, RenderWorld const& render_w
   packet.irradiance_map = nullptr;
   packet.prefiltered_env_map = nullptr;
   packet.bake_ibl = false;
+  packet.fog = std::nullopt;
 
   if (auto const env_comp = render_world.GetEnvironmentComponent()) {
     packet.ambient_light = env_comp->GetAmbientLightVector();
+
+    if (env_comp->IsFogEnabled()) {
+      packet.fog = ShaderFog{
+        .color = env_comp->GetFogColor(),
+        .density = env_comp->GetFogDensity(),
+        .base_height = env_comp->GetFogBaseHeight(),
+        .height_falloff = env_comp->GetFogHeightFalloff()
+      };
+    }
 
     if (env_comp->GetSkyMode() == SkyMode::kColor) {
       auto const sky_color{env_comp->GetSkyColor()};
@@ -255,6 +266,10 @@ auto SceneRenderer::PrepareFrame(RenderFrame& frame) -> void {
     skybox_pass_.PrepareFrame(frame, packet.render_settings);
   }
 
+  if (packet.fog) {
+    height_fog_pass_.PrepareFrame(frame, packet.render_settings);
+  }
+
   // Reset mesh drawer
 
   mesh_drawer_.BeginFrame(frame.GetIndex());
@@ -304,7 +319,7 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
 
   auto& per_frame_cb{per_frame_cbs_[frame_idx]};
   SetPerFrameConstants(per_frame_cb, frame_packet.ambient_light, frame_packet.skybox_intensity,
-    frame_packet.render_settings.shadow, frame_packet.env_rotation);
+    frame_packet.render_settings.shadow, frame_packet.env_rotation, frame_packet.fog);
 
   for (auto const [cam_idx, prepared_cam] : std::views::enumerate(prepared_frame_.cameras)) {
     // Compute render target dimensions
@@ -401,6 +416,15 @@ auto SceneRenderer::RecordFrame(RenderFrame& frame) -> void {
       skybox_pass_.Record(cam_cmd, prepared_cam.view, common_samplers_, {
         .env_map = frame_packet.skybox_cubemap.get(),
         .depth_write_tex = depth_tex,
+        .target_tex = hdr_color_tex,
+        .per_frame_cbv = per_frame_cb.GetBufferView().get()
+      });
+    }
+
+    // Height fog pass
+    if (frame_packet.fog) {
+      height_fog_pass_.Record(cam_cmd, prepared_cam.view, {
+        .depth_sample_tex = depth_sample_rt->GetDepthStencilTex().get(),
         .target_tex = hdr_color_tex,
         .per_frame_cbv = per_frame_cb.GetBufferView().get()
       });
@@ -584,13 +608,16 @@ auto SceneRenderer::SetGamma(f32 const gamma) noexcept -> void {
 
 auto SceneRenderer::SetPerFrameConstants(MappedConstantBuffer<ShaderPerFrameConstants>& cb,
                                          Vector3 const& ambient_light, float const skybox_intensity,
-                                         ShadowParams const& shadow_params, Quaternion const& env_rotation) -> void {
+                                         ShadowParams const& shadow_params, Quaternion const& env_rotation,
+                                         std::optional<ShaderFog> const& fog) -> void {
   cb.GetData() = ShaderPerFrameConstants{
     .ambient_light_color = ambient_light, .skybox_intensity = skybox_intensity,
     .dir_shadow_cascade_count = shadow_params.cascade_count,
     .visualize_dir_shadow_cascades = shadow_params.visualize_cascades,
     .shadow_filtering_mode = ToShaderShadowFilteringMode(shadow_params.filtering_mode),
-    .skybox_inv_rotation = Matrix4{env_rotation.Conjugate()}
+    .skybox_inv_rotation = Matrix4{env_rotation.Conjugate()},
+    // Zero density disables fog. The falloff must be nonzero because the shaders divide by it.
+    .fog = fog.value_or(ShaderFog{.height_falloff = 1.0f})
   };
 }
 

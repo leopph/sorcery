@@ -306,6 +306,9 @@
     <ClCompile Include="src\rendering\camera_setup.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\rendering\passes\height_fog_pass.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="src\rendering\passes\skybox_pass.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -719,6 +722,9 @@
     <ClInclude Include="src\rendering\prepared_frame.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="src\rendering\passes\height_fog_pass.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="src\rendering\passes\skybox_pass.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -764,6 +770,8 @@
     <None Include="src\rendering\shaders\brdf.hlsli" />
     <None Include="src\rendering\shaders\shadow_sampling.hlsli" />
     <None Include="src\rendering\shaders\utility.hlsli" />
+    <None Include="src\rendering\shaders\height_fog.hlsli" />
+    <None Include="src\rendering\shaders\height_fog_density.hlsli" />
     <None Include="src\rendering\shaders\skybox.hlsli" />
     <None Include="src\rendering\shaders\deferred_lighting.hlsli" />
     <None Include="src\rendering\shaders\gizmos.hlsli" />
@@ -848,7 +856,9 @@
   </ItemGroup>
   <ItemGroup>
     <FxCompile Include="src\rendering\shaders\post_process_ps.hlsl" />
+    <FxCompile Include="src\rendering\shaders\height_fog_vs.hlsl" />
     <FxCompile Include="src\rendering\shaders\skybox_vs.hlsl" />
+    <FxCompile Include="src\rendering\shaders\height_fog_ps.hlsl" />
     <FxCompile Include="src\rendering\shaders\skybox_ps.hlsl" />
     <FxCompile Include="src\rendering\shaders\depth_only_ms.hlsl" />
     <FxCompile Include="src\rendering\shaders\post_process_vs.hlsl" />

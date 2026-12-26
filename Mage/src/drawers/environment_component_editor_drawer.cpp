@@ -1,5 +1,7 @@
 #include "environment_component_editor_drawer.hpp"
 
+#include <limits>
+
 #include <imgui.h>
 
 #include "editor_drawer_registry.hpp"
@@ -68,6 +70,62 @@ auto EnvironmentComponentEditorDrawer::Draw(
     }
   } else {
     ImGui::TextColored(ImVec4{1, 1, 0, 1}, "%s", "Unknown sky mode.");
+  }
+
+  ImGui::TableNextColumn();
+  ImGui::TextUnformatted("Fog");
+  ImGui::TableNextColumn();
+
+  if (auto fog_enabled = obj.IsFogEnabled(); ImGuiDisabled(!allow_edit, [&] {
+    return ImGui::Checkbox("##fogEnabled", &fog_enabled);
+  })) {
+    obj.SetFogEnabled(fog_enabled);
+  }
+
+  if (obj.IsFogEnabled()) {
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted("Fog Color");
+    ImGui::TableNextColumn();
+
+    // Useful night fog colors are around 0.01, too dark to pick in 0-255 steps
+    if (auto fog_color = obj.GetFogColor(); ImGuiDisabled(!allow_edit, [&] {
+      return ImGui::ColorEdit3("##fogColor", fog_color.GetData(), ImGuiColorEditFlags_Float);
+    })) {
+      obj.SetFogColor(fog_color);
+    }
+
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted("Fog Density");
+    ImGui::TableNextColumn();
+
+    if (auto fog_density = obj.GetFogDensity(); ImGuiDisabled(!allow_edit, [&] {
+      return ImGui::DragFloat("##fogDensity", &fog_density, 0.001f, 0.0f, std::numeric_limits<float>::max(), "%.3f",
+        ImGuiSliderFlags_AlwaysClamp);
+    })) {
+      obj.SetFogDensity(fog_density);
+    }
+
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted("Fog Base Height");
+    ImGui::TableNextColumn();
+
+    if (auto fog_base_height = obj.GetFogBaseHeight(); ImGuiDisabled(!allow_edit, [&] {
+      return ImGui::DragFloat("##fogBaseHeight", &fog_base_height, 0.1f);
+    })) {
+      obj.SetFogBaseHeight(fog_base_height);
+    }
+
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted("Fog Height Falloff");
+    ImGui::TableNextColumn();
+
+    if (auto fog_height_falloff = obj.GetFogHeightFalloff(); ImGuiDisabled(!allow_edit, [&] {
+      return ImGui::DragFloat("##fogHeightFalloff", &fog_height_falloff, 0.005f,
+        EnvironmentComponent::kMinFogHeightFalloff, std::numeric_limits<float>::max(), "%.3f",
+        ImGuiSliderFlags_AlwaysClamp);
+    })) {
+      obj.SetFogHeightFalloff(fog_height_falloff);
+    }
   }
 }
 }

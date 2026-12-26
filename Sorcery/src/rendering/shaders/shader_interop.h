@@ -141,6 +141,15 @@ struct ShaderLineGizmoVertexData {
 };
 
 
+struct ShaderFog {
+  float3 color;
+  float density;
+  float base_height;
+  float height_falloff;
+  float2 pad;
+};
+
+
 struct ShaderPerFrameConstants {
   float3 ambient_light_color;
   float skybox_intensity;
@@ -149,6 +158,7 @@ struct ShaderPerFrameConstants {
   int shadow_filtering_mode;
   float pad;
   float4x4 skybox_inv_rotation;
+  ShaderFog fog;
 };
 
 
@@ -305,6 +315,13 @@ struct SkyboxDrawParams {
   uint per_view_cb_idx;
   uint cubemap_idx;
   uint samp_idx;
+};
+
+
+struct HeightFogDrawParams {
+  uint per_frame_cb_idx;
+  uint per_view_cb_idx;
+  uint depth_tex_idx;
 };
 
 

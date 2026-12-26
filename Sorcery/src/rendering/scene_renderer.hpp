@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <unordered_map>
 
@@ -25,6 +26,7 @@
 #include "rendering/extractors/skinning_extractor.hpp"
 #include "rendering/passes/deferred_lighting_pass.hpp"
 #include "rendering/passes/gbuffer_pass.hpp"
+#include "rendering/passes/height_fog_pass.hpp"
 #include "rendering/passes/ibl_bake_pass.hpp"
 #include "rendering/passes/post_process_pass.hpp"
 #include "rendering/passes/shadow_pass.hpp"
@@ -140,6 +142,8 @@ private:
     Vector3 ambient_light;
     float skybox_intensity;
     Quaternion env_rotation;
+
+    std::optional<ShaderFog> fog;
   };
 
 
@@ -158,7 +162,8 @@ private:
     Vector3 const& ambient_light,
     float skybox_intensity,
     ShadowParams const& shadow_params,
-    Quaternion const& env_rotation
+    Quaternion const& env_rotation,
+    std::optional<ShaderFog> const& fog
   ) -> void;
 
   auto ReleaseUnusedEnvironmentLighting(RenderFrame const& frame) -> void;
@@ -213,6 +218,7 @@ private:
   SsrPass ssr_pass_;
   TaaPass taa_pass_;
   SkyboxPass skybox_pass_;
+  HeightFogPass height_fog_pass_;
   IblBakePass ibl_bake_pass_;
   ShadowPass shadow_pass_;
   GbufferPass gbuffer_pass_;

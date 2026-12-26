@@ -1,5 +1,7 @@
 #include "sorcery/scene/environment_component.hpp"
 
+#include <algorithm>
+
 #include <spdlog/spdlog.h>
 
 #include "sorcery/world.hpp"
@@ -15,7 +17,16 @@ RTTR_REGISTRATION {
     .property("skyColor", &sorcery::EnvironmentComponent::GetSkyColor, &sorcery::EnvironmentComponent::SetSkyColor)
     .property("skybox", &sorcery::EnvironmentComponent::GetSkybox, &sorcery::EnvironmentComponent::SetSkyboxRefl)
     .property("skyboxIntensity", &sorcery::EnvironmentComponent::GetSkyboxIntensity,
-      &sorcery::EnvironmentComponent::SetSkyboxIntensity);
+      &sorcery::EnvironmentComponent::SetSkyboxIntensity)
+    .property("fogEnabled", &sorcery::EnvironmentComponent::IsFogEnabled,
+      &sorcery::EnvironmentComponent::SetFogEnabled)
+    .property("fogColor", &sorcery::EnvironmentComponent::GetFogColor, &sorcery::EnvironmentComponent::SetFogColor)
+    .property("fogDensity", &sorcery::EnvironmentComponent::GetFogDensity,
+      &sorcery::EnvironmentComponent::SetFogDensity)
+    .property("fogBaseHeight", &sorcery::EnvironmentComponent::GetFogBaseHeight,
+      &sorcery::EnvironmentComponent::SetFogBaseHeight)
+    .property("fogHeightFalloff", &sorcery::EnvironmentComponent::GetFogHeightFalloff,
+      &sorcery::EnvironmentComponent::SetFogHeightFalloff);
 }
 
 
@@ -99,6 +110,66 @@ auto EnvironmentComponent::SetSkyboxIntensity(float const intensity) -> void {
   }
 
   skybox_intensity_ = intensity;
+}
+
+
+auto EnvironmentComponent::IsFogEnabled() const -> bool {
+  return fog_enabled_;
+}
+
+
+auto EnvironmentComponent::SetFogEnabled(bool const enabled) -> void {
+  fog_enabled_ = enabled;
+}
+
+
+auto EnvironmentComponent::GetFogColor() const -> Vector3 const& {
+  return fog_color_;
+}
+
+
+auto EnvironmentComponent::SetFogColor(Vector3 const& color) -> void {
+  if (color[0] < 0 || color[1] < 0 || color[2] < 0) {
+    spdlog::warn("Ignoring negative fog color.");
+    return;
+  }
+
+  fog_color_ = color;
+}
+
+
+auto EnvironmentComponent::GetFogDensity() const -> float {
+  return fog_density_;
+}
+
+
+auto EnvironmentComponent::SetFogDensity(float const density) -> void {
+  if (density < 0) {
+    spdlog::warn("Ignoring negative fog density.");
+    return;
+  }
+
+  fog_density_ = density;
+}
+
+
+auto EnvironmentComponent::GetFogBaseHeight() const -> float {
+  return fog_base_height_;
+}
+
+
+auto EnvironmentComponent::SetFogBaseHeight(float const height) -> void {
+  fog_base_height_ = height;
+}
+
+
+auto EnvironmentComponent::GetFogHeightFalloff() const -> float {
+  return fog_height_falloff_;
+}
+
+
+auto EnvironmentComponent::SetFogHeightFalloff(float const falloff) -> void {
+  fog_height_falloff_ = std::max(falloff, kMinFogHeightFalloff);
 }
 
 
