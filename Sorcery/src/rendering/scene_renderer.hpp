@@ -80,6 +80,10 @@ public:
 
   SORCERYAPI auto DrawLineAtNextRender(Vector3 const& from, Vector3 const& to, Color const& color) -> void;
 
+  [[nodiscard]] SORCERYAPI auto GetRenderSettings() const noexcept -> RenderSettings const&;
+  // Out of range values are clamped.
+  SORCERYAPI auto SetRenderSettings(RenderSettings const& settings) noexcept -> void;
+
   [[nodiscard]] SORCERYAPI auto IsUsingPreciseColorFormat() const noexcept -> bool;
   SORCERYAPI auto SetUsePreciseColorFormat(bool precise) noexcept -> void;
 
@@ -228,22 +232,7 @@ private:
   std::vector<Vector4> gizmo_colors_;
   std::vector<ShaderLineGizmoVertexData> line_gizmo_vertex_data_;
 
-  RenderSettings render_settings_{
-    .shadow = {
-      .normalized_cascade_splits = {0.1f, 0.3f, 0.6f}, .cascade_count = 4, .visualize_cascades = false, .distance = 100,
-      .filtering_mode = ShadowFilteringMode::kPcfTent5X5
-    },
-    .ssao = {
-      .radius = 0.1f, .bias = 0.025f, .power = 6.0f, .sample_count = 12
-    },
-    .ssr = {
-      .max_roughness = 0.3f, .thickness_vs = 0.35f, .stride = 1, .max_trace_dist_vs = 1000, .ray_start_bias_vs = 0.1f
-    },
-    .inv_gamma = 1.f / 2.2f,
-    .ssao_enabled = true,
-    .ssr_enabled = false,
-    .color_buffer_format = kStandardColorBufferFormat
-  };
+  RenderSettings render_settings_;
 
   std::unordered_map<ObserverPtr<wand::Texture const>, EnvironmentLighting> env_lighting_cache_;
 

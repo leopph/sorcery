@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <random>
 #include <ranges>
@@ -475,13 +476,49 @@ auto SceneRenderer::DrawLineAtNextRender(Vector3 const& from, Vector3 const& to,
 }
 
 
+auto SceneRenderer::GetRenderSettings() const noexcept -> RenderSettings const& {
+  return render_settings_;
+}
+
+
+auto SceneRenderer::SetRenderSettings(RenderSettings const& settings) noexcept -> void {
+  render_settings_ = settings;
+
+  render_settings_.gamma = std::clamp(settings.gamma, 0.01f, 5.0f);
+
+  auto& shadow = render_settings_.shadow;
+  shadow.distance = std::max(shadow.distance, 0.0f);
+  shadow.cascade_count = std::clamp(shadow.cascade_count, 1u, MAX_CASCADE_COUNT);
+
+  // Setting the splits one by one would clamp each of them against its old neighbors.
+  auto min_split = 0.0f;
+  for (auto& split : shadow.normalized_cascade_splits) {
+    split = std::clamp(split, min_split, 1.0f);
+    min_split = split;
+  }
+
+  auto& ssao = render_settings_.ssao;
+  ssao.radius = std::max(ssao.radius, std::numeric_limits<float>::min());
+  ssao.bias = std::max(ssao.bias, 0.0f);
+  ssao.power = std::max(ssao.power, std::numeric_limits<float>::min());
+  ssao.sample_count = std::max(ssao.sample_count, 1u);
+
+  auto& ssr = render_settings_.ssr;
+  ssr.max_roughness = std::clamp(ssr.max_roughness, 0.0f, 1.0f);
+  ssr.thickness_vs = std::max(ssr.thickness_vs, 0.0f);
+  ssr.stride = std::max(ssr.stride, 1.0f);
+  ssr.max_trace_dist_vs = std::max(ssr.max_trace_dist_vs, 1.0f);
+  ssr.ray_start_bias_vs = std::max(ssr.ray_start_bias_vs, 0.0f);
+}
+
+
 auto SceneRenderer::IsUsingPreciseColorFormat() const noexcept -> bool {
-  return render_settings_.color_buffer_format == kPreciseColorBufferFormat;
+  return render_settings_.IsUsingPreciseColorFormat();
 }
 
 
 auto SceneRenderer::SetUsePreciseColorFormat(bool const precise) noexcept -> void {
-  render_settings_.color_buffer_format = precise ? kPreciseColorBufferFormat : kStandardColorBufferFormat;
+  render_settings_.SetUsePreciseColorFormat(precise);
 }
 
 
@@ -597,12 +634,12 @@ auto SceneRenderer::SetSsrParams(SsrParams const& ssr_params) -> void {
 
 
 auto SceneRenderer::GetGamma() const noexcept -> f32 {
-  return 1.f / render_settings_.inv_gamma;
+  return render_settings_.gamma;
 }
 
 
 auto SceneRenderer::SetGamma(f32 const gamma) noexcept -> void {
-  render_settings_.inv_gamma = 1.f / gamma;
+  render_settings_.gamma = gamma;
 }
 
 

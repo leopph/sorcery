@@ -8,16 +8,19 @@
 #include <imgui_impl_win32.h>
 #include <implot.h>
 #include <nfd.hpp>
+#include <spdlog/spdlog.h>
 
 #include "gui_helpers.hpp"
 #include "LoadingScreen.hpp"
 #include "StartupScreen.hpp"
+#include "rendering/scene_renderer.hpp"
 #include "sorcery/char_encoding_helpers.hpp"
 #include "sorcery/entity_serialization.hpp"
 #include "sorcery/timing.hpp"
 #include "sorcery/host/command_line_args.hpp"
 #include "sorcery/host/game_module.hpp"
 #include "sorcery/host/platform.hpp"
+#include "sorcery/host/project_settings.hpp"
 #include "sorcery/host/window.hpp"
 #include "sorcery/host/assets/asset_manager.hpp"
 #include "sorcery/scene/Entity.hpp"
@@ -56,9 +59,14 @@ EditorApp::EditorApp(CommandLineArgs const& args) :
   GetWindow().SetEventHandler(static_cast<void const*>(&ImGui_ImplWin32_WndProcHandler));
 
   GetWindow().SetTitle(std::string{window_title_base_});
-  SetGuiDarkMode(dark_mode_);
 
-  timing::SetTargetFrameRate(SettingsWindow::DEFAULT_TARGET_FRAME_RATE);
+  if (auto const settings = LoadEditorSettings()) {
+    ApplyEditorSettings(*settings);
+    saved_editor_settings_ = GetEditorSettings();
+  } else {
+    ApplyEditorSettings(EditorSettings{});
+    DisplayError(settings.error() + "\n\nMage is using default settings and won't save them until the next start.");
+  }
 
   NFD::Init();
 
@@ -205,6 +213,7 @@ auto EditorApp::OpenProject(std::filesystem::path const& targetPath) -> void {
   GetAssetManager().UnloadAll();
   asset_db_.ChangeProjectDir(proj_dir_abs_);
   GetWindow().SetTitle(std::string{window_title_base_} + " - " + targetPath.stem().string());
+  LoadSettingsForProject();
 
   OpenNewScene();
 }
@@ -311,6 +320,20 @@ auto EditorApp::SetGuiDarkMode(bool const darkMode) noexcept -> void {
 }
 
 
+auto EditorApp::GetTargetFrameRate() const noexcept -> int {
+  return target_frame_rate_;
+}
+
+
+auto EditorApp::SetTargetFrameRate(int const target_frame_rate) noexcept -> void {
+  target_frame_rate_ = target_frame_rate;
+
+  if (!game_is_running_) {
+    timing::SetTargetFrameRate(target_frame_rate_);
+  }
+}
+
+
 auto EditorApp::GetRenderedWorld() -> World& {
   return GetActiveWorld();
 }
@@ -355,6 +378,8 @@ auto EditorApp::Update() -> void {
     DrawPerformanceCounterWindow();
     // Drawn after every window that can change the world, so it decides from this frame's final cameras.
     game_view_window_.Draw(GetRenderedWorld(), game_is_running_);
+
+    SaveChangedSettings();
   }
 }
 
@@ -448,7 +473,6 @@ auto EditorApp::StartGame() -> void {
 
   game_is_running_ = true;
   GetWindow().SetEventHandler(nullptr);
-  saved_target_frame_rate_ = timing::GetTargetFrameRate();
   timing::SetTargetFrameRate(-1);
   play_world_.Start();
 }
@@ -463,13 +487,84 @@ auto EditorApp::StopGame() -> void {
   GetWindow().SetEventHandler(static_cast<void const*>(&ImGui_ImplWin32_WndProcHandler));
   GetWindow().SetCursorLock(std::nullopt);
   GetWindow().SetCursorHiding(false);
-  timing::SetTargetFrameRate(saved_target_frame_rate_);
+  timing::SetTargetFrameRate(target_frame_rate_);
 
   // The in-flight render job only reads its frame packet, which holds no pointers into the world,
   // but waiting keeps destroying the play world independent of what the render job touches.
   WaitRenderJob();
   SetSelectedObject(nullptr);
   play_world_.Clear();
+}
+
+
+auto EditorApp::GetEditorSettings() const -> EditorSettings {
+  auto const& cam = scene_view_window_.GetCamera();
+  return EditorSettings{
+    .dark_mode = dark_mode_,
+    .target_frame_rate = target_frame_rate_,
+    .scene_cam_speed = cam.speed,
+    .scene_cam_near = cam.GetNearClipPlane(),
+    .scene_cam_far = cam.GetFarClipPlane(),
+    .scene_cam_fov = cam.GetVerticalPerspectiveFov(),
+    .show_scene_grid = scene_view_window_.IsShowingGrid()
+  };
+}
+
+
+auto EditorApp::ApplyEditorSettings(EditorSettings const& settings) -> void {
+  SetGuiDarkMode(settings.dark_mode);
+  SetTargetFrameRate(settings.target_frame_rate);
+
+  auto& cam = scene_view_window_.GetCamera();
+  cam.speed = settings.scene_cam_speed;
+  cam.SetNearClipPlane(settings.scene_cam_near);
+  cam.SetFarClipPlane(settings.scene_cam_far);
+  cam.SetVerticalPerspectiveFov(settings.scene_cam_fov);
+  scene_view_window_.ShowGrid(settings.show_scene_grid);
+}
+
+
+auto EditorApp::LoadSettingsForProject() -> void {
+  if (auto const result = LoadProjectSettings(proj_dir_abs_, GetSceneRenderer())) {
+    saved_render_settings_ = std::make_unique<rendering::RenderSettings>(GetSceneRenderer().GetRenderSettings());
+  } else {
+    saved_render_settings_.reset();
+    DisplayError(result.error() +
+                 "\n\nThe project uses the default settings and changes to them won't be saved until it is reopened.");
+  }
+}
+
+
+auto EditorApp::SaveChangedSettings() -> void {
+  // Wait until the user finishes the edit, so that dragging a slider does not write the file every frame.
+  if (ImGui::IsAnyItemActive()) {
+    return;
+  }
+
+  // The saved copies are updated even if saving fails, so a failed save is only retried after the next change.
+
+  if (auto const settings = GetEditorSettings(); saved_editor_settings_ && *saved_editor_settings_ != settings) {
+    saved_editor_settings_ = settings;
+
+    if (auto const result = SaveEditorSettings(settings); !result) {
+      spdlog::error("Failed to save the editor settings: {}", result.error());
+    }
+  }
+
+  if (saved_render_settings_) {
+    auto const& settings = GetSceneRenderer().GetRenderSettings();
+
+    // Cascade visualization is not saved, so toggling it is not a change.
+    saved_render_settings_->shadow.visualize_cascades = settings.shadow.visualize_cascades;
+
+    if (*saved_render_settings_ != settings) {
+      *saved_render_settings_ = settings;
+
+      if (auto const result = SaveProjectSettings(proj_dir_abs_, GetSceneRenderer()); !result) {
+        spdlog::error("Failed to save the project settings: {}", result.error());
+      }
+    }
+  }
 }
 
 

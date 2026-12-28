@@ -272,4 +272,19 @@ auto SceneViewWindow::AddViews(rendering::ViewList& views) const -> void {
 auto SceneViewWindow::GetCamera() noexcept -> StandaloneCamera& {
   return cam_;
 }
+
+
+auto SceneViewWindow::GetCamera() const noexcept -> StandaloneCamera const& {
+  return cam_;
+}
+
+
+auto SceneViewWindow::IsShowingGrid() const noexcept -> bool {
+  return show_grid_;
+}
+
+
+auto SceneViewWindow::ShowGrid(bool const show) noexcept -> void {
+  show_grid_ = show;
+}
 }

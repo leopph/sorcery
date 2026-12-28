@@ -3,9 +3,9 @@
 #include <limits>
 
 #include "../editor_app.hpp"
+#include "../editor_settings.hpp"
 #include "../gui_helpers.hpp"
 #include "rendering/scene_renderer.hpp"
-#include "sorcery/timing.hpp"
 #include "sorcery/host/app.hpp"
 
 
@@ -33,16 +33,18 @@ auto SettingsWindow::Draw() -> void {
   }
 
   if (ImGui::TreeNode("Performance")) {
-    bool isFrameRateLimited{timing::GetTargetFrameRate() != -1};
+    bool isFrameRateLimited{mApp->GetTargetFrameRate() != EditorSettings::kUnlimitedFrameRate};
 
     if (ImGui::Checkbox("Frame Rate Limit", &isFrameRateLimited)) {
-      timing::SetTargetFrameRate(isFrameRateLimited ? DEFAULT_TARGET_FRAME_RATE : -1);
+      mApp->SetTargetFrameRate(isFrameRateLimited
+                                 ? EditorSettings::kDefaultTargetFrameRate
+                                 : EditorSettings::kUnlimitedFrameRate);
     }
 
     ImGui::BeginDisabled(!isFrameRateLimited);
-    if (int targetFrameRate{timing::GetTargetFrameRate()}; ImGui::DragInt("Target Frame Rate", &targetFrameRate, 1, 30,
-      std::numeric_limits<int>::max(), "%d", ImGuiSliderFlags_AlwaysClamp)) {
-      timing::SetTargetFrameRate(targetFrameRate);
+    if (int targetFrameRate{mApp->GetTargetFrameRate()}; ImGui::DragInt("Target Frame Rate", &targetFrameRate, 1,
+      EditorSettings::kMinTargetFrameRate, std::numeric_limits<int>::max(), "%d", ImGuiSliderFlags_AlwaysClamp)) {
+      mApp->SetTargetFrameRate(targetFrameRate);
     }
     ImGui::EndDisabled();
 

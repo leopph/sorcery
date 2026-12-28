@@ -33,7 +33,14 @@ public:
 
   auto Draw(EditorApp& context) -> void;
   auto AddViews(rendering::ViewList& views) const -> void;
-  [[nodiscard]] auto GetCamera() noexcept -> StandaloneCamera&;
+
+  [[nodiscard]]
+  auto GetCamera() noexcept -> StandaloneCamera&;
+  [[nodiscard]]
+  auto GetCamera() const noexcept -> StandaloneCamera const&;
+
+  [[nodiscard]] auto IsShowingGrid() const noexcept -> bool;
+  auto ShowGrid(bool show) noexcept -> void;
 
 private:
   struct FocusMoveInfo {

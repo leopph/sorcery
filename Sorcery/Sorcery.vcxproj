@@ -150,6 +150,8 @@
     <ClCompile Include="src\command_line_args.cpp" />
     <ClCompile Include="src\game_module.cpp" />
     <ClCompile Include="src\io_helpers.cpp" />
+    <ClCompile Include="src\project_settings.cpp" />
+    <ClCompile Include="src\settings_file.cpp" />
     <ClCompile Include="src\job_system.cpp" />
     <ClCompile Include="src\material_asset.cpp" />
     <ClCompile Include="src\mesh_data.cpp" />
@@ -194,6 +196,7 @@
     <ClCompile Include="src\rendering\render_frame.cpp" />
     <ClCompile Include="src\rendering\registries\render_instance_registry.cpp" />
     <ClCompile Include="src\rendering\render_material.cpp" />
+    <ClCompile Include="src\rendering\render_settings.cpp" />
     <ClCompile Include="src\rendering\render_mesh.cpp" />
     <ClCompile Include="src\rendering\registries\render_resource_registry.cpp" />
     <ClCompile Include="src\rendering\scene_renderer.cpp" />
@@ -262,6 +265,8 @@
     <ClInclude Include="include\sorcery\host\rendering\view.hpp" />
     <ClInclude Include="include\sorcery\host\rendering\view_history_key.hpp" />
     <ClInclude Include="include\sorcery\host\game_views.hpp" />
+    <ClInclude Include="include\sorcery\host\project_settings.hpp" />
+    <ClInclude Include="include\sorcery\host\settings_file.hpp" />
     <ClInclude Include="include\sorcery\scene_loader.hpp" />
     <ClInclude Include="include\sorcery\world.hpp" />
     <ClInclude Include="include\sorcery\assets\animation_clip.hpp" />

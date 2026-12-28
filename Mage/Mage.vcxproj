@@ -174,6 +174,7 @@
     <ClCompile Include="src\windows\SceneViewWindow.cpp" />
     <ClCompile Include="src\StartupScreen.cpp" />
     <ClCompile Include="src\gui_helpers.cpp" />
+    <ClCompile Include="src\editor_settings.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="src\drawers\editor_drawer.inl" />
@@ -213,6 +214,7 @@
     <ClInclude Include="src\drawers\skinned_mesh_component_editor_drawer.hpp" />
     <ClInclude Include="src\drawers\texture2d_editor_drawer.hpp" />
     <ClInclude Include="src\gui_helpers.hpp" />
+    <ClInclude Include="src\editor_settings.hpp" />
     <ClInclude Include="src\imgui_texture_references.hpp" />
     <ClInclude Include="src\rendering\shaders\imgui_shader_interop.h" />
     <ClInclude Include="src\rendering\imgui_renderer.hpp" />

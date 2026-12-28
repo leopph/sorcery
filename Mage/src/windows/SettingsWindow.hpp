@@ -18,7 +18,6 @@ class SettingsWindow {
 
 public:
   static std::string_view constexpr TITLE{"Settings"};
-  static auto constexpr DEFAULT_TARGET_FRAME_RATE{200};
 
   explicit SettingsWindow(EditorApp& app, StandaloneCamera& sceneViewCam);
   auto Draw() -> void;

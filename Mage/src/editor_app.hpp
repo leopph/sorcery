@@ -3,11 +3,13 @@
 #include <atomic>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 
 #include "AssetDB.hpp"
+#include "editor_settings.hpp"
 #include "gui_helpers.hpp"
 #include "imgui_texture_references.hpp"
 #include "MainMenuBar.hpp"
@@ -23,6 +25,11 @@
 #include "windows/ProjectWindow.hpp"
 #include "windows/PropertiesWindow.hpp"
 #include "windows/SceneViewWindow.hpp"
+
+
+namespace sorcery::rendering {
+struct RenderSettings;
+}
 
 
 namespace sorcery::mage {
@@ -62,6 +69,10 @@ public:
   [[nodiscard]] auto IsGuiDarkMode() const noexcept -> bool;
   auto SetGuiDarkMode(bool darkMode) noexcept -> void;
 
+  // The frame rate limit of the editor, which is not applied while the game is running.
+  [[nodiscard]] auto GetTargetFrameRate() const noexcept -> int;
+  auto SetTargetFrameRate(int target_frame_rate) noexcept -> void;
+
   template<typename Callable>
   auto ExecuteInBusyEditor(Callable&& callable) -> void;
 
@@ -92,6 +103,12 @@ private:
 
   auto StartGame() -> void;
   auto StopGame() -> void;
+  [[nodiscard]] auto GetEditorSettings() const -> EditorSettings;
+  auto ApplyEditorSettings(EditorSettings const& settings) -> void;
+
+  auto LoadSettingsForProject() -> void;
+  auto SaveChangedSettings() -> void;
+
   static
   auto SaveWorldIntoScene(World const& world, Scene& scene) -> void;
 
@@ -111,7 +128,12 @@ private:
   EventListenerHandle<void> window_focus_gain_listener_{};
 
   bool game_is_running_{false};
-  int saved_target_frame_rate_{0};
+  int target_frame_rate_{EditorSettings::kDefaultTargetFrameRate};
+
+  // The settings as they were last loaded or saved. Empty if their file could not be loaded,
+  // in which case they are not saved either, so that the broken file is not overwritten.
+  std::optional<EditorSettings> saved_editor_settings_;
+  std::unique_ptr<rendering::RenderSettings> saved_render_settings_;
 
   World edit_world_;
   SceneLoader edit_scene_loader_{edit_world_};

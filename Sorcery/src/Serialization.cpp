@@ -387,9 +387,18 @@ auto ReflectionDeserializeFromYaml(
     assert(enumeration.is_valid());
     rttr::variant str_value{std::string{}};
     ReflectionDeserializeFromYaml(node, str_value, ctx, extension_func);
-    assert(str_value.is_valid() && "Failed to deserialize enum. Was it serialized as integer rather than string?");
-    v = enumeration.name_to_value(str_value.to_string());
-    assert(v.is_valid());
+    assert(str_value.is_valid());
+
+    auto const name = str_value.to_string();
+
+    if (auto const value = enumeration.name_to_value(name); value.is_valid()) {
+      v = value;
+    } else {
+      auto const type_name = enumeration.get_name();
+      spdlog::warn("Failed to deserialize enum: {} has no value named \"{}\". Keeping the current value.",
+        std::string_view{type_name.data(), type_name.size()}, name);
+    }
+
     return;
   }
 
@@ -452,7 +461,7 @@ auto ReflectionDeserializeFromYaml(
       assert(success);
     }
 
-    for (std::size_t i{0}; i < node.size() && container.get_size(); i++) {
+    for (std::size_t i{0}; i < node.size() && i < container.get_size(); i++) {
       auto value{container.get_value(i).extract_wrapped_value()};
       assert(value.is_valid());
       ReflectionDeserializeFromYaml(node[i], value, ctx, extension_func);
@@ -470,6 +479,11 @@ auto ReflectionDeserializeFromYaml(
   }
 
   if (variant_type.is_class()) {
+    // Looking up a key in a scalar would throw.
+    if (node.IsScalar()) {
+      return;
+    }
+
     for (auto const& prop : variant_type.get_properties()) {
       auto value{prop.get_value(v)};
       assert(value.is_valid());

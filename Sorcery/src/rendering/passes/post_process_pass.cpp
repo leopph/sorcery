@@ -44,7 +44,7 @@ auto PostProcessPass::Record(
   cmd.SetPipelineState(*pso_);
   cmd.SetPipelineParameter(wand::ParamField<PostProcessDrawParams>{}, {
     .in_tex_idx = cmd.ReferenceShaderResource(*input.in_tex),
-    .inv_gamma = settings.inv_gamma,
+    .inv_gamma = 1.0f / settings.gamma,
     .bi_clamp_samp_idx = samplers.bi_clamp.Get()
   });
 
