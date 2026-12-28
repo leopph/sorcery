@@ -46,8 +46,13 @@ auto ProcessEvents() -> void {
     throw std::runtime_error{"Failed to get keyboard state."};
   }
 
+  auto const is_key_down = [](auto const state) {
+    // GetKeyboardState: If the high-order bit is 1, the key is down; otherwise, it is up
+    return (state & 0x80) != 0;
+  };
+
   for (auto i = 0; i < 256; i++) {
-    if (newState[i] & 0x80) {
+    if (is_key_down(newState[i])) {
       if (gKeyboardState[i] == KeyState::Down) {
         gKeyboardState[i] = KeyState::Held;
       } else if (gKeyboardState[i] != KeyState::Held) {
@@ -56,7 +61,7 @@ auto ProcessEvents() -> void {
     } else {
       if (gKeyboardState[i] == KeyState::Up) {
         gKeyboardState[i] = KeyState::Neutral;
-      } else {
+      } else if (gKeyboardState[i] != KeyState::Neutral) {
         gKeyboardState[i] = KeyState::Up;
       }
     }
@@ -126,7 +131,7 @@ auto GetExecutablePath() noexcept -> std::wstring_view {
   _get_wpgmptr(&exePath);
   return exePath;
 #else
-  static std::wstring const exe_path{
+  static auto const exe_path{
     [] {
       constexpr DWORD buf_size{10'000};
       std::wstring ret(buf_size, L'\0');
